@@ -55,7 +55,6 @@ def detect(
     feature_set: str,
     seed: int,
     alert_share: float = DEFAULT_ALERT_SHARE,
-    reasons: int = 3,
 ) -> DetectionRun:
     """Fit on the training flows, then alert on the flows scoring above their threshold.
 
@@ -78,7 +77,6 @@ def detect(
         "feature_set": feature_set,
         "seed": seed,
         "alert_share": alert_share,
-        "reasons": reasons,
         "baseline": _input(train_flows, train),
         "examined": _input(flows, scored),
     }
@@ -98,12 +96,11 @@ def detect(
         features=scored.matrix,
         run_id=run_id,
         method=detector,
-        reasons=reasons,
     )
     return DetectionRun(run_id, settings, threshold, len(flows), alerts)
 
 
-# What investigate runs with. The baseline detector needs no tuning and no seed, and the
+# What investigate runs with. ecdf_tail needs no tuning and no seed, and the
 # context features are what make scans and floods stand out.
 INVESTIGATE_DETECTOR = "ecdf_tail"
 INVESTIGATE_FEATURES = "flow_context"

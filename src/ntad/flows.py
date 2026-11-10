@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ntad.capture import TCP, UDP, CaptureReader, Packet
-from ntad.contracts import DirectionStats, EvidenceFile, Flow, FlowKey, flow_id
+from ntad.contracts import NS_PER_S, DirectionStats, EvidenceFile, Flow, FlowKey, flow_id
 from ntad.integrity import open_evidence
 
 _FIN = 0x01
@@ -28,7 +28,7 @@ _PSH = 0x08
 _ACK = 0x10
 _URG = 0x20
 _SYN_ACK = _SYN | _ACK
-_SWEEP_INTERVAL_NS = 60 * 10**9
+_SWEEP_INTERVAL_NS = 60 * NS_PER_S
 
 # Endpoints in sorted order, then protocol: the same for both directions of a flow.
 _TableKey = tuple[bytes, int, bytes, int, int]
@@ -45,7 +45,7 @@ class FlowError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class FlowConfig:
-    """Timeouts in seconds of capture time."""
+    """Timeouts and tolerated disorder, in seconds of capture time."""
 
     tcp_idle_s: float = 300.0
     udp_idle_s: float = 60.0
@@ -149,16 +149,16 @@ class FlowExtractor:
 
     def __init__(self, evidence: EvidenceFile, config: FlowConfig | None = None) -> None:
         self.evidence = evidence
-        self.config = config = config or FlowConfig()
+        config = config or FlowConfig()
         self.stats = CaptureStats()
         self._table: dict[_TableKey, _OpenFlow] = {}
         self._now = 0  # latest packet timestamp seen
-        self._tcp_idle = int(config.tcp_idle_s * 10**9)
-        self._udp_idle = int(config.udp_idle_s * 10**9)
-        self._other_idle = int(config.other_idle_s * 10**9)
-        self._active = int(config.active_s * 10**9)
-        self._linger = int(config.tcp_close_linger_s * 10**9)
-        self._max_disorder = int(config.max_disorder_s * 10**9)
+        self._tcp_idle = int(config.tcp_idle_s * NS_PER_S)
+        self._udp_idle = int(config.udp_idle_s * NS_PER_S)
+        self._other_idle = int(config.other_idle_s * NS_PER_S)
+        self._active = int(config.active_s * NS_PER_S)
+        self._linger = int(config.tcp_close_linger_s * NS_PER_S)
+        self._max_disorder = int(config.max_disorder_s * NS_PER_S)
 
     def flows(self, path: Path) -> Iterator[Flow]:
         """Yield flows as they end. The order follows the capture, not start time."""
@@ -192,7 +192,7 @@ class FlowExtractor:
             now = self._now = ts
         elif now - ts > self._max_disorder:
             raise FlowError(
-                f"capture is not in time order: a packet is {(now - ts) / 10**9:.3f} s older "
+                f"capture is not in time order: a packet is {(now - ts) / NS_PER_S:.3f} s older "
                 "than one before it. Sort a copy first, for example with reordercap."
             )
         if (src, sport) <= (dst, dport):

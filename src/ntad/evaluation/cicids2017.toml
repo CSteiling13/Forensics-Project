@@ -7,8 +7,8 @@
 # and the last rule that matches a flow decides its label.
 #
 # start_ns and end_ns bound the flow's first packet, inclusive, in nanoseconds since the
-# epoch. `attempted` is the source's category number for flows that belong to an attack but did not
-# carry it out (0 means no payload from the initiator).
+# epoch. `attempted` is the source's category number for flows that belong to an attack but
+# did not carry it out (0 means no payload from the initiator).
 #
 # Differences from the source:
 # - The source appends " - Attempted" to the label. Here the label stays and `attempted`

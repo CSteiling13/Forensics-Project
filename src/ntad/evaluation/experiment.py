@@ -27,7 +27,7 @@ from ntad.features import build_features
 from ntad.flows import evidence_hashes
 from ntad.registry import DETECTORS, Scores
 
-DEFAULT_FALSE_POSITIVE_RATES = (0.01, 0.001)
+DEFAULT_ALERT_SHARES = (0.01, 0.001)
 
 _Mask = NDArray[np.bool_]
 
@@ -52,7 +52,7 @@ def score_metrics(
     test_scores: Scores,
     labels: Sequence[str],
     attempted: Sequence[bool],
-    false_positive_rates: Sequence[float] = DEFAULT_FALSE_POSITIVE_RATES,
+    alert_shares: Sequence[float] = DEFAULT_ALERT_SHARES,
 ) -> dict[str, Any]:
     """Metrics for one fitted detector. A value is None where it is undefined."""
     if not len(labels) == len(attempted) == test_scores.size:
@@ -74,14 +74,14 @@ def score_metrics(
         "roc_auc_by_label": {
             kind: _roc_auc(test_scores, attack & (label == kind), benign) for kind in kinds
         },
-        "at_false_positive_rate": {},
+        "at_alert_share": {},
     }
-    for target in false_positive_rates:
+    for target in alert_shares:
         threshold = score_threshold(train_scores, target)
         alert = test_scores > threshold
         true_alerts = int((alert & attack).sum())
         judged_alerts = int((alert & judged).sum())
-        metrics["at_false_positive_rate"][repr(target)] = {
+        metrics["at_alert_share"][repr(target)] = {
             "threshold": threshold,
             "benign_alert_rate": _rate(alert[benign]),
             "recall": _rate(alert[attack]),
@@ -111,17 +111,17 @@ def evaluate_flows(
     detector: str,
     feature_set: str,
     seeds: Sequence[int],
-    false_positive_rates: Sequence[float] = DEFAULT_FALSE_POSITIVE_RATES,
+    alert_shares: Sequence[float] = DEFAULT_ALERT_SHARES,
 ) -> dict[str, Any]:
     """Report for one detector and feature set, averaged over seeds."""
     if not seeds or len(set(seeds)) != len(seeds):
         raise EvaluationError("seeds must be a non-empty list without repeats")
     for seed in seeds:
         check_seed(seed)
-    if not all(math.isfinite(rate) and 0 < rate < 1 for rate in false_positive_rates):
-        raise EvaluationError("false positive rates must be between 0 and 1")
-    if len(set(false_positive_rates)) != len(false_positive_rates):
-        raise EvaluationError("false positive rates must not repeat")
+    if not all(math.isfinite(rate) and 0 < rate < 1 for rate in alert_shares):
+        raise EvaluationError("alert shares must be between 0 and 1")
+    if len(set(alert_shares)) != len(alert_shares):
+        raise EvaluationError("alert shares must not repeat")
     if not train_flows or not test_flows:
         raise EvaluationError("training and test flows must not be empty")
     missing = sum(flow.flow_id not in test_labels for flow in test_flows)
@@ -145,7 +145,7 @@ def evaluate_flows(
                 model.score(test.matrix),
                 labels,
                 attempted,
-                false_positive_rates,
+                alert_shares,
             )
         )
 

@@ -12,12 +12,11 @@ from typing import TextIO
 
 import numpy as np
 
-from ntad.capture import SCTP, TCP, UDP
-from ntad.contracts import Alert, Flow
+from ntad.capture import ICMPV6, SCTP, TCP, UDP
+from ntad.contracts import NS_PER_S, Alert, Flow
 from ntad.detectors.ecdf_tail import EcdfTailDetector
 from ntad.registry import FeatureMatrix, Scores
 
-_NS_PER_S = 10**9
 _PORT_FIELDS = {TCP: "tcp", UDP: "udp", SCTP: "sctp"}
 
 
@@ -34,14 +33,14 @@ def score_threshold(train_scores: Scores, share: float) -> float:
             f"the share of training flows to alert on must be between 0 and 1: {share}"
         )
     ranked = np.sort(train_scores)
+    # The score with floor(n * share) scores strictly above it.
     return float(ranked[ranked.size - 1 - math.floor(ranked.size * share)])
 
 
 def epoch_text(ts_ns: int) -> str:
-    return f"{ts_ns // _NS_PER_S}.{ts_ns % _NS_PER_S:09d}"
+    return f"{ts_ns // NS_PER_S}.{ts_ns % NS_PER_S:09d}"
 
 
-_ICMPV6 = 58
 # Headers that can sit between the IPv6 header and the transport, each with its own
 # next-header field. ipv6.nxt alone is only the first of them.
 _IPV6_NEXT = (
@@ -79,7 +78,7 @@ def display_filter(flow: Flow) -> str:
         protocol = "!icmpv6" if v6 else "!icmp"
     elif not v6:
         protocol = f"ip.proto#1 == {key.proto}"
-    elif key.proto == _ICMPV6:
+    elif key.proto == ICMPV6:
         protocol = "icmpv6"
     else:
         protocol = "(" + " || ".join(f"{field} == {key.proto}" for field in _IPV6_NEXT) + ")"
@@ -94,8 +93,8 @@ def display_filter(flow: Flow) -> str:
 class Reason:
     feature: str
     value: float
-    # Share of training flows, counting this one, at least this far into the same tail.
-    training_share: float
+    # Share of baseline flows, counting this one, at least this far into the same tail.
+    baseline_share: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +173,8 @@ def raise_alerts(
 
 def utc_text(ts_ns: int) -> str:
     """Nanoseconds since the epoch as an ISO 8601 UTC time, to the nanosecond."""
-    whole = datetime.fromtimestamp(ts_ns // _NS_PER_S, tz=UTC)
-    return f"{whole:%Y-%m-%dT%H:%M:%S}.{ts_ns % _NS_PER_S:09d}Z"
+    whole = datetime.fromtimestamp(ts_ns // NS_PER_S, tz=UTC)
+    return f"{whole:%Y-%m-%dT%H:%M:%S}.{ts_ns % NS_PER_S:09d}Z"
 
 
 def write_alerts_jsonl(raised: Sequence[RaisedAlert], out: TextIO) -> None:
@@ -204,7 +203,7 @@ def write_alerts_jsonl(raised: Sequence[RaisedAlert], out: TextIO) -> None:
                 {
                     "feature": reason.feature,
                     "value": reason.value,
-                    "training_share": reason.training_share,
+                    "baseline_share": reason.baseline_share,
                 }
                 for reason in item.reasons
             ],

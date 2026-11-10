@@ -42,7 +42,7 @@ def test_obvious_floods_are_alerted_with_reasons(detector: str) -> None:
     top = found.alerts[0]
     assert (top.alert.run_id, top.alert.method) == (found.run_id, detector)
     assert len(top.reasons) == 3
-    assert top.reasons[0].training_share == pytest.approx(1 / 201)
+    assert top.reasons[0].baseline_share == pytest.approx(1 / 201)
 
 
 def test_run_id_is_fixed_by_settings_and_evidence() -> None:
@@ -61,12 +61,11 @@ def test_run_id_is_fixed_by_settings_and_evidence() -> None:
     others = [
         run(seed=2),
         run(alert_share=0.02),
-        run(reasons=2),
         run(feature_set="flow_context"),
         run("isolation_forest"),
     ]
     ids = {other.run_id for other in others}
-    assert len(ids) == 5
+    assert len(ids) == 4
     assert first.run_id not in ids
 
 

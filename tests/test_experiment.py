@@ -35,7 +35,7 @@ def test_metrics_match_hand_computation() -> None:
     # Ranked 10 A, 9.5 B, 9 A, 3 A: precision 1, 2/3 and 3/4 at the three attacks.
     assert got["average_precision"] == pytest.approx((1 + 2 / 3 + 3 / 4) / 3)
     # Two of the ten training scores, 8 and 9, may exceed the threshold, so it is 7.
-    at = got["at_false_positive_rate"]["0.2"]
+    at = got["at_alert_share"]["0.2"]
     assert at == {
         "threshold": 7.0,
         "benign_alert_rate": 1 / 4,
@@ -51,13 +51,13 @@ def test_threshold_lets_at_most_the_target_share_of_training_through() -> None:
     # Sorted: 1 2 3 3 3 5 6 7 8 9. Ties at 3 cannot be split.
     for target, above in ((0.1, 1), (0.25, 2), (0.5, 5), (0.01, 0), (0.75, 5), (0.8, 8)):
         at = score_metrics(train, train, [BENIGN] * 10, [False] * 10, [target])
-        rate = at["at_false_positive_rate"][repr(target)]["benign_alert_rate"]
+        rate = at["at_alert_share"][repr(target)]["benign_alert_rate"]
         assert round(rate * 10) == above, target
 
 
 def test_a_score_equal_to_the_threshold_is_not_an_alert() -> None:
     got = score_metrics(TRAIN_SCORES, np.array([7.0, 7.0001]), [BENIGN, "Scan"], [False] * 2, [0.2])
-    at = got["at_false_positive_rate"]["0.2"]
+    at = got["at_alert_share"]["0.2"]
     assert (at["benign_alert_rate"], at["recall"]) == (0.0, 1.0)
 
 
@@ -68,7 +68,7 @@ def test_undefined_values_are_none() -> None:
     assert benign_only["average_precision"] is None
     assert benign_only["roc_auc"] is None
     assert benign_only["roc_auc_by_label"] == {}
-    at = benign_only["at_false_positive_rate"]["0.2"]
+    at = benign_only["at_alert_share"]["0.2"]
     assert (at["recall"], at["precision"], at["attempted_alert_rate"]) == (None, None, None)
     assert at["benign_alert_rate"] == 0.0
 
@@ -77,7 +77,7 @@ def test_undefined_values_are_none() -> None:
     )
     assert attacks_only["roc_auc"] is None
     assert attacks_only["average_precision"] is None
-    at = attacks_only["at_false_positive_rate"]["0.2"]
+    at = attacks_only["at_alert_share"]["0.2"]
     assert (at["benign_alert_rate"], at["recall"], at["precision"]) == (None, 0.5, 1.0)
 
 
@@ -90,7 +90,7 @@ def test_attempted_flows_change_nothing_but_their_own_rate() -> None:
         [0.2],
     )
     with_attempted = score_metrics(TRAIN_SCORES, TEST_SCORES, LABELS, ATTEMPTED, [0.2])
-    without["at_false_positive_rate"]["0.2"]["attempted_alert_rate"] = 1.0
+    without["at_alert_share"]["0.2"]["attempted_alert_rate"] = 1.0
     assert with_attempted == without
 
 
@@ -155,12 +155,12 @@ def test_report_for_an_obvious_attack(detector: str) -> None:
     assert metrics["roc_auc"]["mean"] == 1.0
     assert metrics["average_precision"]["mean"] == 1.0
     assert metrics["roc_auc_by_label"]["Flood"]["mean"] == 1.0
-    at = metrics["at_false_positive_rate"]["0.01"]
+    at = metrics["at_alert_share"]["0.01"]
     assert at["recall"] == {"mean": 1.0, "std": 0.0}
     assert at["benign_alert_rate"]["mean"] < 0.1
     assert at["recall_by_label"]["Flood"]["mean"] == 1.0
     assert at["attempted_alert_rate"]["mean"] == 1.0
-    assert set(metrics["at_false_positive_rate"]) == {"0.01", "0.001"}
+    assert set(metrics["at_alert_share"]) == {"0.01", "0.001"}
     if detector == "ecdf_tail":
         assert at["threshold"]["std"] == 0.0
     else:
@@ -179,8 +179,8 @@ def test_a_metric_undefined_for_any_seed_is_none() -> None:
         train, test, benign, detector="ecdf_tail", feature_set="flow", seeds=[1, 2]
     )
     assert report["metrics"]["roc_auc"] is None
-    assert report["metrics"]["at_false_positive_rate"]["0.01"]["recall"] is None
-    assert report["metrics"]["at_false_positive_rate"]["0.01"]["benign_alert_rate"]["std"] == 0.0
+    assert report["metrics"]["at_alert_share"]["0.01"]["recall"] is None
+    assert report["metrics"]["at_alert_share"]["0.01"]["benign_alert_rate"]["std"] == 0.0
 
 
 def test_mean_and_sample_spread_over_seeds() -> None:
@@ -247,7 +247,7 @@ def test_bad_requests_are_rejected() -> None:
             "detector": "ecdf_tail",
             "feature_set": "flow",
             "seeds": [1],
-            "false_positive_rates": [0.01],
+            "alert_shares": [0.01],
         }
         evaluate_flows(train, test, labels, **{**options, **changes})  # type: ignore[arg-type]
 
@@ -259,9 +259,9 @@ def test_bad_requests_are_rejected() -> None:
             run(seeds=seeds)
     for rates in ([0.0], [1.0], [float("nan")]):
         with pytest.raises(EvaluationError, match="between 0 and 1"):
-            run(false_positive_rates=rates)
+            run(alert_shares=rates)
     with pytest.raises(EvaluationError, match="must not repeat"):
-        run(false_positive_rates=[0.01, 0.01])
+        run(alert_shares=[0.01, 0.01])
     with pytest.raises(RegistryError, match="unknown detector 'oracle'"):
         run(detector="oracle")
     with pytest.raises(EvaluationError, match="must not be empty"):

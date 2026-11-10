@@ -22,8 +22,7 @@ from ntad.registry import DETECTORS, FeatureMatrix, Scores
 @DETECTORS.register("ecdf_tail")
 class EcdfTailDetector:
     def __init__(self, *, seed: int = 0) -> None:
-        # Nothing here is random. The seed is accepted so every detector is built the same way.
-        self.seed = seed
+        # The seed is accepted and ignored: nothing here is random.
         self.feature_names: tuple[str, ...] = ()
         self._sorted_columns: NDArray[np.float64] | None = None
 
