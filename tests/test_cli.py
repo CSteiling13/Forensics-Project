@@ -7,6 +7,8 @@ import pytest
 
 from ntad import __version__
 from ntad.cli import main
+from ntad.integrity import sha256_file
+from pcap_fixture import CLIENT, SERVER, udp, write_pcap
 
 SHA256_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -51,3 +53,35 @@ def test_command_is_required() -> None:
     with pytest.raises(SystemExit) as exit_info:
         main([])
     assert exit_info.value.code == 2
+
+
+def test_flows_writes_csv_and_prints_a_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(
+        tmp_path / "c.pcap",
+        [(0, udp(CLIENT, 1, SERVER, 2)), (5, b"\x00" * 14)],
+    )
+    output = tmp_path / "flows.csv"
+
+    assert main(["flows", str(capture), "-o", str(output)]) == 0
+
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["evidence"]["sha256"] == sha256_file(capture)
+    assert (summary["packets"], summary["flow_packets"], summary["flows"]) == (2, 1, 1)
+    assert summary["skipped"] == {"non_ip": 1}
+    assert summary["output"] == str(output)
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("flow_id,evidence_sha256,src_ip")
+
+
+def test_flows_reports_a_bad_capture_and_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.pcap"
+    bad.write_bytes(b"not a capture")
+    assert main(["flows", str(bad), "-o", str(tmp_path / "out.csv")]) == 1
+    assert "error: not a pcap or pcapng capture" in capsys.readouterr().err
+    assert main(["flows", str(tmp_path / "absent.pcap"), "-o", str(tmp_path / "o.csv")]) == 1
+    assert "error: evidence file not found" in capsys.readouterr().err

@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** foundation only. Evidence hashing, shared record types, the detector plugin registry and a command-line stub exist with tests. Flow extraction, features, detectors, alerts and the report are not implemented yet.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, and an Isolation Forest detector exist with tests. Feature engineering, alerting, evaluation and the report are not implemented yet, so nothing connects flows to the detector.
 
 ## Team
 
@@ -21,8 +21,11 @@ uv run pytest
 
 ```bash
 uv run ntad hash path/to/capture.pcap
+uv run ntad flows path/to/capture.pcap -o flows.csv
 uv run ntad detectors
 ```
+
+`ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
 
 Captures and datasets are never committed. Keep them outside the repository.
 
