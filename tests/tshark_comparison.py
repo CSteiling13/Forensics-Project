@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from ntad.capture import ICMP, ICMPV6, SCTP, TCP, UDP
 from ntad.flows import FlowExtractor
-from ntad.integrity import register_evidence
+from ntad.integrity import IntegrityError, open_evidence, register_evidence
 
 # Two (address, port) endpoints in sorted order, then the IP protocol number.
 Conversation = tuple[tuple[str, int], tuple[str, int], int]
@@ -58,7 +58,7 @@ def _conversation(src: str, sport: int, dst: str, dport: int, proto: int) -> Con
 def tshark_view(capture: Path, tshark: str) -> TsharkView:
     """Conversations as tshark sees them."""
     command = [
-        tshark, "-n", "-r", str(capture), "-T", "fields", "-E", "occurrence=f",
+        tshark, "-n", "-r", "-", "-T", "fields", "-E", "occurrence=f",
         # Without reassembly a fragment keeps its own IP length and only the first has ports.
         "-o", "ip.defragment:FALSE", "-o", "ipv6.defragment:FALSE",
     ]  # fmt: skip
@@ -72,11 +72,15 @@ def tshark_view(capture: Path, tshark: str) -> TsharkView:
     # rule, so this script cannot show that rule to be wrong. Entries are never removed.
     fragmented: dict[tuple[str, str, str, str], list[int]] = {}
     later_fragments = 0
-    try:
-        # The capture path is the user's own argument and tshark is run without a shell.
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)  # noqa: S603
-    except FileNotFoundError:
-        raise SystemExit(f"tshark not found: {tshark}") from None
+    # tshark reads the capture from the file this process opened, not from its path: on one
+    # machine tshark was refused a path that this process could read.
+    with open_evidence(capture) as handle:
+        try:
+            process = subprocess.Popen(  # noqa: S603  no shell, fixed arguments
+                command, stdin=handle, stdout=subprocess.PIPE, text=True
+            )
+        except FileNotFoundError:
+            raise SystemExit(f"tshark not found: {tshark}") from None
     with process:
         assert process.stdout is not None
         for line in process.stdout:
@@ -196,7 +200,11 @@ def main() -> int:
     parser.add_argument("capture", type=Path)
     parser.add_argument("--tshark", default="tshark", help="tshark program to run")
     args = parser.parse_args()
-    print(json.dumps(compare(args.capture, args.tshark), indent=2))  # noqa: T201
+    try:
+        result = compare(args.capture, args.tshark)
+    except IntegrityError as exc:
+        raise SystemExit(f"error: {exc}") from None
+    print(json.dumps(result, indent=2))  # noqa: T201
     return 0
 
 
