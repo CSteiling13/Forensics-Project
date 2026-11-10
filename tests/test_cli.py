@@ -343,3 +343,70 @@ def test_evaluate_failures_leave_no_report(
     folder.rmdir()
     own.unlink()
     assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_alerts_writes_ranked_json_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    benign = [
+        (n * 1000, udp(CLIENT, 1000 + n, SERVER, 53, b"q" * (20 + n % 5))) for n in range(200)
+    ]
+    train = write_pcap(tmp_path / "train.pcap", benign)
+    odd = (50_000, tcp(CLIENT, 50000, SERVER, 21, 0x18, b"USER a" * 200))
+    capture = write_pcap(tmp_path / "c.pcap", [*benign[:50], odd])
+    train_flows, flows, alerts = (tmp_path / n for n in ("train.csv", "flows.csv", "alerts.jsonl"))
+    assert main(["flows", str(train), "-o", str(train_flows)]) == 0
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    capsys.readouterr()
+    args = ["alerts", str(flows), "--train-flows", str(train_flows), "--detector", "ecdf_tail"]
+    args += ["--set", "flow", "-o", str(alerts)]
+
+    assert main(args) == 0
+
+    summary = json.loads(capsys.readouterr().out)
+    lines = [json.loads(line) for line in alerts.read_text(encoding="utf-8").splitlines()]
+    assert summary["flows"] == 51
+    assert summary["alerts"] == summary["written"] == len(lines) >= 1
+    assert summary["settings"]["evidence_sha256"] == [sha256_file(capture)]
+    assert summary["settings"]["train_evidence_sha256"] == [sha256_file(train)]
+    top = lines[0]
+    assert (top["rank"], top["dst_port"], top["proto"]) == (1, 21, 6)
+    assert top["run_id"] == summary["run_id"]
+    assert top["score"] > summary["threshold"]
+    assert "tcp.dstport == 21" in top["display_filter"]
+    assert len(top["reasons"]) == 3
+    first = alerts.read_bytes()
+    assert main(args) == 0
+    assert alerts.read_bytes() == first
+    capsys.readouterr()
+
+    assert main([*args, "--limit", "1", "--share", "0.2"]) == 0
+    limited = json.loads(capsys.readouterr().out)
+    assert limited["written"] == 1 < limited["alerts"]
+    assert limited["run_id"] != summary["run_id"]
+    assert len(alerts.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_alerts_failures_leave_inputs_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    flows = tmp_path / "flows.csv"
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    capsys.readouterr()
+    before = flows.read_bytes()
+
+    def alerts(*extra: str, output: Path = tmp_path / "alerts.jsonl") -> int:
+        base = ["alerts", str(flows), "--train-flows", str(flows), "--detector", "ecdf_tail"]
+        return main([*base, "--set", "flow", "-o", str(output), *extra])
+
+    assert alerts(output=flows) == 1
+    assert "refusing to write the alerts over an input" in capsys.readouterr().err
+    assert alerts("--limit", "0") == 1
+    assert "--limit must be at least 1" in capsys.readouterr().err
+    assert alerts("--share", "1.5") == 1
+    assert "between 0 and 1" in capsys.readouterr().err
+    assert alerts("--seed", "-1") == 1
+    assert "seed must be between" in capsys.readouterr().err
+    assert flows.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap", "flows.csv"]

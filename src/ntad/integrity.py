@@ -29,6 +29,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def register_evidence(path: Path) -> EvidenceFile:
     """Record a file's name, size and SHA-256. Call before any processing."""
     return EvidenceFile(name=path.name, sha256=sha256_file(path), size_bytes=path.stat().st_size)

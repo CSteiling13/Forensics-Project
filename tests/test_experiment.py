@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from ntad.alerts import AlertError
 from ntad.contracts import DirectionStats, Flow, FlowKey
 from ntad.evaluation.experiment import (
     EvaluationError,
@@ -227,9 +228,9 @@ def test_evidence_hashes_are_listed_in_order() -> None:
 
 
 def test_score_metrics_rejects_inconsistent_input() -> None:
-    with pytest.raises(EvaluationError, match="finite and not empty"):
+    with pytest.raises(AlertError, match="finite and not empty"):
         score_metrics(np.array([]), TEST_SCORES, LABELS, ATTEMPTED)
-    with pytest.raises(EvaluationError, match="finite and not empty"):
+    with pytest.raises(AlertError, match="finite and not empty"):
         score_metrics(np.array([1.0, np.nan]), TEST_SCORES, LABELS, ATTEMPTED)
     with pytest.raises(EvaluationError, match="differ in length"):
         score_metrics(TRAIN_SCORES, TEST_SCORES, LABELS[:-1], ATTEMPTED)

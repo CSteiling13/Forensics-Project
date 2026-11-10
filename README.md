@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. A detector can be evaluated against the labels. Alerting and the report are not implemented yet.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. A detector can be evaluated against the labels, and flows above its threshold are written as alerts with reasons and a packet filter. Grouping alerts into incidents and the case report are not implemented yet.
 
 ## Team
 
@@ -26,6 +26,8 @@ uv run ntad features flows.csv --set flow_context -o features.csv
 uv run ntad label flows.csv --dataset cicids2017 -o labels.csv
 uv run ntad evaluate --train-flows monday-flows.csv --test-flows friday-flows.csv \
     --test-labels friday-labels.csv --detector isolation_forest --set flow_context -o report.json
+uv run ntad alerts friday-flows.csv --train-flows monday-flows.csv \
+    --detector ecdf_tail --set flow_context -o alerts.jsonl
 uv run ntad detectors
 ```
 
@@ -47,6 +49,22 @@ Limits of the features:
 - The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
 - A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
 - Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
+
+## Alerts
+
+`ntad alerts` fits a detector on the training flows, scores the given flows, and writes those above the threshold as JSON lines, most anomalous first. The threshold is the score that `--share` of the training flows exceed (1% by default), the same rule the evaluation uses.
+
+Each alert has:
+
+- `rank` and `score`; rank 1 is the highest score in the run.
+- the flow: ID, addresses, ports, protocol, start and end in UTC and in nanoseconds, packets and bytes.
+- `evidence_sha256` of the capture the flow came from, and `run_id`.
+- `reasons`: the three features of the flow furthest into the tails of the training data, each with its value and `training_share`, the share of training flows at least that extreme. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
+- `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time.
+
+The run ID is derived from the detector, feature set, seed, share, program version and the evidence hashes of both sets of flows, so the same run always has the same ID and any change gives another. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file.
+
+Limits: the display filters have not been tried in Wireshark. A filter does not select later IP fragments, which carry no ports. One alert is one flow, so a scan or flood produces as many alerts as it has flows.
 
 ## Evaluation
 

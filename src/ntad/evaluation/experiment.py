@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 from sklearn.metrics import average_precision_score, roc_auc_score
 
+from ntad.alerts import score_threshold
 from ntad.contracts import Flow
 from ntad.evaluation.labels import BENIGN
 from ntad.features import build_features
@@ -52,11 +53,8 @@ def score_metrics(
     false_positive_rates: Sequence[float] = DEFAULT_FALSE_POSITIVE_RATES,
 ) -> dict[str, Any]:
     """Metrics for one fitted detector. A value is None where it is undefined."""
-    if not train_scores.size or not np.isfinite(train_scores).all():
-        raise EvaluationError("training scores must be finite and not empty")
     if not len(labels) == len(attempted) == test_scores.size:
         raise EvaluationError("test scores, labels and attempted flags differ in length")
-    ranked = np.sort(train_scores)
     label = np.asarray(labels)
     tried = np.asarray(attempted, dtype=np.bool_)
     benign = (label == BENIGN) & ~tried
@@ -77,8 +75,7 @@ def score_metrics(
         "at_false_positive_rate": {},
     }
     for target in false_positive_rates:
-        # The lowest threshold that at most this share of training scores exceed.
-        threshold = float(ranked[ranked.size - 1 - math.floor(ranked.size * target)])
+        threshold = score_threshold(train_scores, target)
         alert = test_scores > threshold
         true_alerts = int((alert & attack).sum())
         judged_alerts = int((alert & judged).sum())
