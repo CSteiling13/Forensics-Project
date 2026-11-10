@@ -391,3 +391,8 @@ def read_flows_csv(source: TextIO) -> Iterator[Flow]:
             )
         except ValueError as exc:
             raise FlowError(f"flow CSV line {reader.line_num}: {exc}") from exc
+
+
+def evidence_hashes(flows: Iterable[Flow]) -> list[str]:
+    """SHA-256 of every capture the flows came from, sorted."""
+    return sorted({flow.evidence_sha256 for flow in flows})

@@ -14,6 +14,7 @@ from typing import TextIO
 
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
+from ntad.alerts import AlertError, write_alerts_jsonl
 from ntad.capture import CaptureError
 from ntad.contracts import Flow
 from ntad.detectors.base import DetectorError
@@ -32,7 +33,8 @@ from ntad.evaluation.labels import (
 from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
-from ntad.registry import DETECTORS
+from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect
+from ntad.registry import DETECTORS, RegistryError
 
 # Everything a bad input file or argument can raise. Reported as one line, not a traceback.
 _INPUT_ERRORS = (
@@ -46,6 +48,9 @@ _INPUT_ERRORS = (
     LabelError,
     DetectorError,
     EvaluationError,
+    AlertError,
+    PipelineError,
+    RegistryError,
 )
 
 
@@ -92,6 +97,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help="share of training flows allowed above the alert threshold",
     )
     evaluate_cmd.add_argument("-o", "--output", type=Path, required=True)
+
+    alerts_cmd = commands.add_parser(
+        "alerts", help="score a capture's flows and write those above the threshold"
+    )
+    alerts_cmd.add_argument("flows", type=Path, help="flows to score")
+    alerts_cmd.add_argument("--train-flows", type=Path, required=True, help="flows to fit on")
+    alerts_cmd.add_argument("--detector", choices=DETECTORS.names(), required=True)
+    alerts_cmd.add_argument(
+        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
+    )
+    alerts_cmd.add_argument("--seed", type=int, default=1)
+    alerts_cmd.add_argument(
+        "--share",
+        type=float,
+        default=DEFAULT_ALERT_SHARE,
+        help="share of training flows that would alert; sets the threshold",
+    )
+    alerts_cmd.add_argument("--limit", type=int, help="write only this many alerts, highest first")
+    alerts_cmd.add_argument("-o", "--output", type=Path, required=True)
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
@@ -172,6 +196,35 @@ def _evaluate(args: argparse.Namespace) -> dict[str, object]:
     return report
 
 
+def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
+    output: Path = args.output
+    for source in (args.flows, args.train_flows):
+        if output.exists() and output.samefile(source):
+            raise AlertError(f"refusing to write the alerts over an input: {output}")
+    if args.limit is not None and args.limit < 1:
+        raise AlertError(f"--limit must be at least 1, got {args.limit}")
+    run = detect(
+        _read_flows(args.train_flows),
+        _read_flows(args.flows),
+        detector=args.detector,
+        feature_set=args.feature_set,
+        seed=args.seed,
+        alert_share=args.share,
+    )
+    written = run.alerts[: args.limit]
+    with _replacing(output) as out:
+        write_alerts_jsonl(written, out)
+    return {
+        "run_id": run.run_id,
+        "settings": run.settings,
+        "threshold": run.threshold,
+        "flows": run.flows,
+        "alerts": len(run.alerts),
+        "written": len(written),
+        "output": str(output),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
@@ -209,6 +262,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report["metrics"], indent=2, sort_keys=True))
+    elif args.command == "alerts":
+        try:
+            summary = _write_alerts(args)
+        except _INPUT_ERRORS as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2, sort_keys=True))
     else:
         for name in DETECTORS.names():
             print(name)

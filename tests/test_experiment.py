@@ -3,7 +3,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from ntad.alerts import AlertError
 from ntad.contracts import DirectionStats, Flow, FlowKey
+from ntad.detectors.base import DetectorError
 from ntad.evaluation.experiment import (
     EvaluationError,
     _across_seeds,
@@ -227,9 +229,9 @@ def test_evidence_hashes_are_listed_in_order() -> None:
 
 
 def test_score_metrics_rejects_inconsistent_input() -> None:
-    with pytest.raises(EvaluationError, match="finite and not empty"):
+    with pytest.raises(AlertError, match="finite and not empty"):
         score_metrics(np.array([]), TEST_SCORES, LABELS, ATTEMPTED)
-    with pytest.raises(EvaluationError, match="finite and not empty"):
+    with pytest.raises(AlertError, match="finite and not empty"):
         score_metrics(np.array([1.0, np.nan]), TEST_SCORES, LABELS, ATTEMPTED)
     with pytest.raises(EvaluationError, match="differ in length"):
         score_metrics(TRAIN_SCORES, TEST_SCORES, LABELS[:-1], ATTEMPTED)
@@ -253,7 +255,7 @@ def test_bad_requests_are_rejected() -> None:
         with pytest.raises(EvaluationError, match="seeds must be"):
             run(seeds=seeds)
     for seeds in ([-1], [2**32]):
-        with pytest.raises(EvaluationError, match="between 0 and 4294967295"):
+        with pytest.raises(DetectorError, match="between 0 and 4294967295"):
             run(seeds=seeds)
     for rates in ([0.0], [1.0], [float("nan")]):
         with pytest.raises(EvaluationError, match="between 0 and 1"):

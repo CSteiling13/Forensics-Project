@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. A detector can be evaluated against the labels. Alerting and the report are not implemented yet.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. A detector can be evaluated against the labels, and flows above its threshold are written as alerts with reasons and a packet filter. Grouping alerts into incidents and the case report are not implemented yet.
 
 ## Team
 
@@ -26,6 +26,8 @@ uv run ntad features flows.csv --set flow_context -o features.csv
 uv run ntad label flows.csv --dataset cicids2017 -o labels.csv
 uv run ntad evaluate --train-flows monday-flows.csv --test-flows friday-flows.csv \
     --test-labels friday-labels.csv --detector isolation_forest --set flow_context -o report.json
+uv run ntad alerts friday-flows.csv --train-flows monday-flows.csv \
+    --detector ecdf_tail --set flow_context -o alerts.jsonl
 uv run ntad detectors
 ```
 
@@ -47,6 +49,28 @@ Limits of the features:
 - The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
 - A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
 - Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
+
+## Alerts
+
+`ntad alerts` fits a detector on the training flows, scores the given flows, and writes those above the threshold as JSON lines, most anomalous first. The threshold is the score that `--share` of the training flows exceed (1% by default), the same rule the evaluation uses.
+
+Each alert has:
+
+- `rank` and `score`; rank 1 is the highest score in the run.
+- the flow: ID, addresses, ports, protocol, start and end in UTC and in nanoseconds, packets and bytes.
+- `evidence_sha256` of the capture the flow came from, and `run_id`.
+- `reasons`: the three features of the flow furthest into the tails of the training data, each with its value and `training_share`, the share of training flows, counting this one, at least that far into the same tail. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
+- `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time. ICMP errors that quote the flow's headers are kept out. Filters for flows without ports use the layer operator (`ip.src#1`), which older Wireshark versions do not have.
+
+The run ID is the first 16 hex characters of a SHA-256 over the detector, feature set, seed, share, the versions of this program, Python, NumPy and scikit-learn, and for both sets of flows their evidence hashes, their number and a hash of their flow IDs and feature values. The same run always has the same ID, and a change to any of those gives another. `--limit` is not part of it: it only shortens the file. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file.
+
+Checked with tshark 4.6.4 on the Friday capture of CIC-IDS2017: for five flows (TCP with 61 and with 2 packets, UDP, ICMP and SCTP) the filter selected exactly as many frames as the flow has packets. Not checked: other Wireshark versions, the GUI, IPv6 flows on real traffic.
+
+Limits:
+
+- When a datagram is fragmented, the filter selects only part of it, and which fragment depends on Wireshark's reassembly setting.
+- The time bounds are inclusive, so a packet of the next flow on the same addresses and ports with the very same timestamp as this flow's last packet would be selected too.
+- One alert is one flow, so a scan or flood produces as many alerts as it has flows: 258,459 of Friday's 543,174 flows with the baseline detector and context features.
 
 ## Evaluation
 

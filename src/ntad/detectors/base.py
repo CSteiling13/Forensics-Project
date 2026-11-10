@@ -31,6 +31,12 @@ def check_feature_matrix(features: FeatureMatrix, expected_columns: int | None =
         )
 
 
+def check_seed(seed: int) -> None:
+    # The range NumPy and scikit-learn accept for an integer seed.
+    if not 0 <= seed < 2**32:
+        raise DetectorError(f"seed must be between 0 and 4294967295, got {seed}")
+
+
 def check_feature_names(features: FeatureMatrix, feature_names: Sequence[str]) -> None:
     if len(feature_names) != features.shape[1]:
         raise DetectorError(
