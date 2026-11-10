@@ -41,29 +41,50 @@ def _seconds(ts_ns: int) -> str:
     return f"{ts_ns // _NS_PER_S}.{ts_ns % _NS_PER_S:09d}"
 
 
+_ICMPV6 = 58
+# Headers that can sit between the IPv6 header and the transport, each with its own
+# next-header field. ipv6.nxt alone is only the first of them.
+_IPV6_NEXT = (
+    "ipv6.nxt",
+    "ipv6.hopopts.nxt",
+    "ipv6.dstopts.nxt",
+    "ipv6.routing.nxt",
+    "ipv6.fraghdr.nxt",
+)
+
+
 def display_filter(flow: Flow) -> str:
-    """Wireshark display filter for the flow's packets, both directions, within its times."""
+    """Wireshark display filter for the flow's packets, both directions, within its times.
+
+    Wireshark also matches the headers an ICMP error quotes. Flows with ports exclude
+    ICMP for that reason. Flows without ports compare the outermost addresses only, with
+    the layer operator (#1) that older Wireshark versions lack.
+    """
     key = flow.key
     v6 = ipaddress.ip_address(key.src_ip).version == 6
     ip = "ipv6" if v6 else "ip"
     ports = _PORT_FIELDS.get(key.proto)
 
     def one_way(src: str, sport: int, dst: str, dport: int) -> str:
-        ends = f"{ip}.src == {src} && {ip}.dst == {dst}"
         if ports is None:
-            return ends
-        return f"{ends} && {ports}.srcport == {sport} && {ports}.dstport == {dport}"
+            return f"{ip}.src#1 == {src} && {ip}.dst#1 == {dst}"
+        return (
+            f"{ip}.src == {src} && {ip}.dst == {dst}"
+            f" && {ports}.srcport == {sport} && {ports}.dstport == {dport}"
+        )
 
     forward = one_way(key.src_ip, key.src_port, key.dst_ip, key.dst_port)
     backward = one_way(key.dst_ip, key.dst_port, key.src_ip, key.src_port)
     if ports is not None:
-        protocol = ""
-    elif v6:
-        protocol = f" && ipv6.nxt == {key.proto}"
+        protocol = "!icmpv6" if v6 else "!icmp"
+    elif not v6:
+        protocol = f"ip.proto#1 == {key.proto}"
+    elif key.proto == _ICMPV6:
+        protocol = "icmpv6"
     else:
-        protocol = f" && ip.proto == {key.proto}"
+        protocol = "(" + " || ".join(f"{field} == {key.proto}" for field in _IPV6_NEXT) + ")"
     return (
-        f"(({forward}) || ({backward})){protocol}"
+        f"(({forward}) || ({backward})) && {protocol}"
         f" && frame.time_epoch >= {_seconds(flow.ts_start_ns)}"
         f" && frame.time_epoch <= {_seconds(flow.ts_end_ns)}"
     )
@@ -73,7 +94,7 @@ def display_filter(flow: Flow) -> str:
 class Reason:
     feature: str
     value: float
-    # Share of training flows whose value was at least this far into the same tail.
+    # Share of training flows, counting this one, at least this far into the same tail.
     training_share: float
 
 
@@ -129,6 +150,8 @@ def raise_alerts(
     """
     if not len(flows) == scores.size == features.shape[0]:
         raise AlertError("flows, scores and feature rows differ in number")
+    if not (np.isfinite(scores).all() and math.isfinite(threshold)):
+        raise AlertError("scores and threshold must be finite")
     order = sorted(range(len(flows)), key=lambda i: (-scores[i], flows[i].flow_id))
     flagged = [i for i in order if scores[i] > threshold]
     explained = unusual_features(train, names, features[flagged], reasons)
@@ -186,4 +209,4 @@ def write_alerts_jsonl(raised: Sequence[RaisedAlert], out: TextIO) -> None:
             ],
             "display_filter": alert.display_filter,
         }
-        out.write(json.dumps(record) + "\n")
+        out.write(json.dumps(record, allow_nan=False) + "\n")

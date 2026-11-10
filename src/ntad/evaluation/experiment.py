@@ -21,8 +21,10 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 from ntad.alerts import score_threshold
 from ntad.contracts import Flow
+from ntad.detectors.base import check_seed
 from ntad.evaluation.labels import BENIGN
 from ntad.features import build_features
+from ntad.flows import evidence_hashes
 from ntad.registry import DETECTORS, Scores
 
 DEFAULT_FALSE_POSITIVE_RATES = (0.01, 0.001)
@@ -101,10 +103,6 @@ def _across_seeds(runs: Sequence[Any]) -> Any:
     return {"mean": statistics.mean(runs), "std": spread}
 
 
-def _evidence(flows: Sequence[Flow]) -> list[str]:
-    return sorted({flow.evidence_sha256 for flow in flows})
-
-
 def evaluate_flows(
     train_flows: Sequence[Flow],
     test_flows: Sequence[Flow],
@@ -118,8 +116,8 @@ def evaluate_flows(
     """Report for one detector and feature set, averaged over seeds."""
     if not seeds or len(set(seeds)) != len(seeds):
         raise EvaluationError("seeds must be a non-empty list without repeats")
-    if not all(0 <= seed < 2**32 for seed in seeds):
-        raise EvaluationError("seeds must be between 0 and 4294967295")
+    for seed in seeds:
+        check_seed(seed)
     if not all(math.isfinite(rate) and 0 < rate < 1 for rate in false_positive_rates):
         raise EvaluationError("false positive rates must be between 0 and 1")
     if len(set(false_positive_rates)) != len(false_positive_rates):
@@ -160,10 +158,10 @@ def evaluate_flows(
         "feature_set": feature_set,
         "features": list(train.names),
         "seeds": list(seeds),
-        "train": {"flows": len(train_flows), "evidence_sha256": _evidence(train_flows)},
+        "train": {"flows": len(train_flows), "evidence_sha256": evidence_hashes(train_flows)},
         "test": {
             "flows": len(test_flows),
-            "evidence_sha256": _evidence(test_flows),
+            "evidence_sha256": evidence_hashes(test_flows),
             "by_label": dict(sorted(by_label.items())),
         },
         "metrics": _across_seeds(runs),

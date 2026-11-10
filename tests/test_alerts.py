@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import time
 
 import numpy as np
 import pytest
@@ -73,7 +74,7 @@ def test_filter_for_tcp_over_ipv4() -> None:
         "((ip.src == 10.0.0.5 && ip.dst == 192.0.2.80"
         " && tcp.srcport == 40000 && tcp.dstport == 443)"
         " || (ip.src == 192.0.2.80 && ip.dst == 10.0.0.5"
-        " && tcp.srcport == 443 && tcp.dstport == 40000))" + TIMES
+        " && tcp.srcport == 443 && tcp.dstport == 40000)) && !icmp" + TIMES
     )
 
 
@@ -83,19 +84,29 @@ def test_filter_for_udp_over_ipv6() -> None:
         "((ipv6.src == 2001:db8::1 && ipv6.dst == 2001:db8::2"
         " && udp.srcport == 5353 && udp.dstport == 53)"
         " || (ipv6.src == 2001:db8::2 && ipv6.dst == 2001:db8::1"
-        " && udp.srcport == 53 && udp.dstport == 5353))" + TIMES
+        " && udp.srcport == 53 && udp.dstport == 5353)) && !icmpv6" + TIMES
     )
 
 
 def test_filter_for_protocols_without_ports() -> None:
     icmp = make_flow(sport=0, dport=0, proto=1)
     assert display_filter(icmp) == (
-        "((ip.src == 10.0.0.5 && ip.dst == 192.0.2.80)"
-        " || (ip.src == 192.0.2.80 && ip.dst == 10.0.0.5)) && ip.proto == 1" + TIMES
+        "((ip.src#1 == 10.0.0.5 && ip.dst#1 == 192.0.2.80)"
+        " || (ip.src#1 == 192.0.2.80 && ip.dst#1 == 10.0.0.5)) && ip.proto#1 == 1" + TIMES
     )
     icmp6 = make_flow(src="2001:db8::1", sport=0, dst="2001:db8::2", dport=0, proto=58)
-    assert " && ipv6.nxt == 58 && frame.time_epoch" in display_filter(icmp6)
-    assert "sctp.srcport == 40000" in display_filter(make_flow(proto=132))
+    assert display_filter(icmp6) == (
+        "((ipv6.src#1 == 2001:db8::1 && ipv6.dst#1 == 2001:db8::2)"
+        " || (ipv6.src#1 == 2001:db8::2 && ipv6.dst#1 == 2001:db8::1)) && icmpv6" + TIMES
+    )
+    gre6 = make_flow(src="2001:db8::1", sport=0, dst="2001:db8::2", dport=0, proto=47)
+    assert (
+        " && (ipv6.nxt == 47 || ipv6.hopopts.nxt == 47 || ipv6.dstopts.nxt == 47"
+        " || ipv6.routing.nxt == 47 || ipv6.fraghdr.nxt == 47) && frame.time_epoch"
+    ) in display_filter(gre6)
+    sctp = display_filter(make_flow(proto=132))
+    assert "sctp.srcport == 40000" in sctp
+    assert ")) && !icmp && frame" in sctp
 
 
 TRAIN = np.array([[float(n), float(n % 2), 5.0] for n in range(1, 10)])
@@ -196,6 +207,33 @@ def test_mismatched_inputs_are_rejected() -> None:
             run_id="r",
             method="m",
         )
+
+
+def test_scores_that_are_not_numbers_are_rejected() -> None:
+    for scores, threshold in (([math.nan], 0.5), ([math.inf], 0.5), ([1.0], math.nan)):
+        with pytest.raises(AlertError, match="must be finite"):
+            raise_alerts(
+                [make_flow()],
+                np.array(scores),
+                threshold,
+                train=TRAIN,
+                names=NAMES,
+                features=np.array([[1.0, 1.0, 5.0]]),
+                run_id="r",
+                method="m",
+            )
+
+
+def test_times_are_written_in_utc_whatever_the_local_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        test_alerts_file_has_one_json_object_per_alert()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_alerts_file_has_one_json_object_per_alert() -> None:

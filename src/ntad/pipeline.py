@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import json
+import platform
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+import numpy as np
+import sklearn
 
 from ntad import __version__
 from ntad.alerts import RaisedAlert, raise_alerts, score_threshold
 from ntad.contracts import Flow
-from ntad.features import build_features
-from ntad.integrity import sha256_text
+from ntad.detectors.base import check_seed
+from ntad.features import FeatureTable, build_features
+from ntad.flows import evidence_hashes
+from ntad.integrity import sha256_bytes
 from ntad.registry import DETECTORS
 
 DEFAULT_ALERT_SHARE = 0.01
@@ -29,8 +35,14 @@ class DetectionRun:
     alerts: list[RaisedAlert]
 
 
-def _evidence(flows: Sequence[Flow]) -> list[str]:
-    return sorted({flow.evidence_sha256 for flow in flows})
+def _input(flows: Sequence[Flow], table: FeatureTable) -> dict[str, object]:
+    # The feature values stand for the flows: whatever changes a score changes them.
+    content = "\n".join(table.flow_ids).encode("ascii") + table.matrix.tobytes()
+    return {
+        "evidence_sha256": evidence_hashes(flows),
+        "flows": len(flows),
+        "features_sha256": sha256_bytes(content),
+    }
 
 
 def detect(
@@ -49,24 +61,28 @@ def detect(
     """
     if not train_flows or not flows:
         raise PipelineError("training flows and flows to score must not be empty")
-    if not 0 <= seed < 2**32:
-        raise PipelineError("seed must be between 0 and 4294967295")
+    check_seed(seed)
     factory = DETECTORS.get(detector)
+    train = build_features(train_flows, feature_set)
+    scored = build_features(flows, feature_set)
     settings: dict[str, object] = {
-        "ntad_version": __version__,
+        "versions": {
+            "ntad": __version__,
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "scikit-learn": sklearn.__version__,
+        },
         "detector": detector,
         "feature_set": feature_set,
         "seed": seed,
         "alert_share": alert_share,
         "reasons": reasons,
-        "train_evidence_sha256": _evidence(train_flows),
-        "evidence_sha256": _evidence(flows),
+        "train": _input(train_flows, train),
+        "scored": _input(flows, scored),
     }
-    # The same settings on the same evidence always give the same ID.
-    run_id = sha256_text(json.dumps(settings, sort_keys=True))[:16]
+    # The same settings on the same flows always give the same ID.
+    run_id = sha256_bytes(json.dumps(settings, sort_keys=True).encode("utf-8"))[:16]
 
-    train = build_features(train_flows, feature_set)
-    scored = build_features(flows, feature_set)
     model = factory(seed=seed)
     model.fit(train.matrix, train.names)
     threshold = score_threshold(model.score(train.matrix), alert_share)

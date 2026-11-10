@@ -20,6 +20,7 @@ from ntad.flows import (
     FlowConfig,
     FlowError,
     FlowExtractor,
+    evidence_hashes,
     read_flows_csv,
     write_flows_csv,
 )
@@ -827,3 +828,11 @@ def test_reading_a_damaged_flow_csv_fails_with_the_line(tmp_path: Path) -> None:
     bad_reason = row.replace(f",{flows[0].end_reason},", ",melted,")
     with pytest.raises(FlowError, match="line 2: end_reason"):
         list(read_flows_csv(io.StringIO(f"{header}\n{bad_reason}\n")))
+
+
+def test_evidence_hashes_are_distinct_and_sorted(tmp_path: Path) -> None:
+    first, _ = extract(capture(tmp_path, tcp_session()))
+    second, _ = extract(write_pcap(tmp_path / "other.pcap", tcp_session(sport=40001)))
+    hashes = evidence_hashes([*second, *first, *second])
+    assert hashes == sorted({first[0].evidence_sha256, second[0].evidence_sha256})
+    assert len(hashes) == 2

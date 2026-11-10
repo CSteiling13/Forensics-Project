@@ -5,6 +5,7 @@ import pytest
 
 from ntad.alerts import AlertError
 from ntad.contracts import DirectionStats, Flow, FlowKey
+from ntad.detectors.base import DetectorError
 from ntad.evaluation.experiment import (
     EvaluationError,
     _across_seeds,
@@ -254,7 +255,7 @@ def test_bad_requests_are_rejected() -> None:
         with pytest.raises(EvaluationError, match="seeds must be"):
             run(seeds=seeds)
     for seeds in ([-1], [2**32]):
-        with pytest.raises(EvaluationError, match="between 0 and 4294967295"):
+        with pytest.raises(DetectorError, match="between 0 and 4294967295"):
             run(seeds=seeds)
     for rates in ([0.0], [1.0], [float("nan")]):
         with pytest.raises(EvaluationError, match="between 0 and 1"):

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
+from ntad import __version__
+from ntad.detectors.base import DetectorError
 from ntad.pipeline import DetectionRun, PipelineError, detect
-from ntad.registry import RegistryError
+from ntad.registry import DETECTORS, FeatureMatrix, RegistryError, Scores
 from test_experiment import dataset
 
 
@@ -38,8 +41,15 @@ def test_run_id_is_fixed_by_settings_and_evidence() -> None:
     first = run()
     assert run().run_id == first.run_id
     assert len(first.run_id) == 16
-    assert first.settings["train_evidence_sha256"] == ["a" * 64]
-    assert first.settings["evidence_sha256"] == ["b" * 64]
+    train_input, scored_input = first.settings["train"], first.settings["scored"]
+    assert isinstance(train_input, dict)
+    assert isinstance(scored_input, dict)
+    assert (train_input["evidence_sha256"], train_input["flows"]) == (["a" * 64], 200)
+    assert (scored_input["evidence_sha256"], scored_input["flows"]) == (["b" * 64], 60)
+    versions = first.settings["versions"]
+    assert isinstance(versions, dict)
+    assert versions["ntad"] == __version__
+    assert set(versions) == {"ntad", "python", "numpy", "scikit-learn"}
     others = [
         run(seed=2),
         run(alert_share=0.02),
@@ -50,6 +60,34 @@ def test_run_id_is_fixed_by_settings_and_evidence() -> None:
     ids = {other.run_id for other in others}
     assert len(ids) == 5
     assert first.run_id not in ids
+
+
+def test_run_id_follows_the_flows_not_only_their_capture() -> None:
+    train, test, _ = dataset()
+    whole = detect(train, test, detector="ecdf_tail", feature_set="flow", seed=1)
+    fewer_train = detect(train[:100], test, detector="ecdf_tail", feature_set="flow", seed=1)
+    fewer_scored = detect(train, test[:-1], detector="ecdf_tail", feature_set="flow", seed=1)
+    reordered = detect(train, test[::-1], detector="ecdf_tail", feature_set="flow", seed=1)
+    assert len({whole.run_id, fewer_train.run_id, fewer_scored.run_id, reordered.run_id}) == 4
+    assert [a.alert.flow_id for a in reordered.alerts] == [a.alert.flow_id for a in whole.alerts]
+
+
+def test_seed_reaches_the_detector(monkeypatch: pytest.MonkeyPatch) -> None:
+    built_with: list[int] = []
+
+    class Spy:
+        def __init__(self, *, seed: int) -> None:
+            built_with.append(seed)
+
+        def fit(self, features: FeatureMatrix, feature_names: object) -> None:
+            self.rows = features.shape[0]
+
+        def score(self, features: FeatureMatrix) -> Scores:
+            return np.asarray(features[:, 1], dtype=np.float64)
+
+    monkeypatch.setattr(DETECTORS, "get", lambda name: Spy)
+    run("spy", seed=77)
+    assert built_with == [77]
 
 
 def test_alert_share_sets_how_many_training_flows_would_alert() -> None:
@@ -67,7 +105,7 @@ def test_bad_requests_are_rejected() -> None:
     with pytest.raises(PipelineError, match="must not be empty"):
         detect(train, [], detector="ecdf_tail", feature_set="flow", seed=1)
     for seed in (-1, 2**32):
-        with pytest.raises(PipelineError, match="seed must be between"):
+        with pytest.raises(DetectorError, match="seed must be between"):
             run(seed=seed)
     with pytest.raises(RegistryError, match="unknown detector"):
         run("oracle")

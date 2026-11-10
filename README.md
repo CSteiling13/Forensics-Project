@@ -59,12 +59,18 @@ Each alert has:
 - `rank` and `score`; rank 1 is the highest score in the run.
 - the flow: ID, addresses, ports, protocol, start and end in UTC and in nanoseconds, packets and bytes.
 - `evidence_sha256` of the capture the flow came from, and `run_id`.
-- `reasons`: the three features of the flow furthest into the tails of the training data, each with its value and `training_share`, the share of training flows at least that extreme. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
-- `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time.
+- `reasons`: the three features of the flow furthest into the tails of the training data, each with its value and `training_share`, the share of training flows, counting this one, at least that far into the same tail. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
+- `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time. ICMP errors that quote the flow's headers are kept out. Filters for flows without ports use the layer operator (`ip.src#1`), which older Wireshark versions do not have.
 
-The run ID is derived from the detector, feature set, seed, share, program version and the evidence hashes of both sets of flows, so the same run always has the same ID and any change gives another. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file.
+The run ID is the first 16 hex characters of a SHA-256 over the detector, feature set, seed, share, the versions of this program, Python, NumPy and scikit-learn, and for both sets of flows their evidence hashes, their number and a hash of their flow IDs and feature values. The same run always has the same ID, and a change to any of those gives another. `--limit` is not part of it: it only shortens the file. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file.
 
-Limits: the display filters have not been tried in Wireshark. A filter does not select later IP fragments, which carry no ports. One alert is one flow, so a scan or flood produces as many alerts as it has flows.
+Checked with tshark 4.6.4 on the Friday capture of CIC-IDS2017: for five flows (TCP with 61 and with 2 packets, UDP, ICMP and SCTP) the filter selected exactly as many frames as the flow has packets. Not checked: other Wireshark versions, the GUI, IPv6 flows on real traffic.
+
+Limits:
+
+- When a datagram is fragmented, the filter selects only part of it, and which fragment depends on Wireshark's reassembly setting.
+- The time bounds are inclusive, so a packet of the next flow on the same addresses and ports with the very same timestamp as this flow's last packet would be selected too.
+- One alert is one flow, so a scan or flood produces as many alerts as it has flows: 258,459 of Friday's 543,174 flows with the baseline detector and context features.
 
 ## Evaluation
 

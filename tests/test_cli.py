@@ -367,8 +367,8 @@ def test_alerts_writes_ranked_json_lines(
     lines = [json.loads(line) for line in alerts.read_text(encoding="utf-8").splitlines()]
     assert summary["flows"] == 51
     assert summary["alerts"] == summary["written"] == len(lines) >= 1
-    assert summary["settings"]["evidence_sha256"] == [sha256_file(capture)]
-    assert summary["settings"]["train_evidence_sha256"] == [sha256_file(train)]
+    assert summary["settings"]["scored"]["evidence_sha256"] == [sha256_file(capture)]
+    assert summary["settings"]["train"]["evidence_sha256"] == [sha256_file(train)]
     top = lines[0]
     assert (top["rank"], top["dst_port"], top["proto"]) == (1, 21, 6)
     assert top["run_id"] == summary["run_id"]
@@ -400,8 +400,14 @@ def test_alerts_failures_leave_inputs_alone(
         base = ["alerts", str(flows), "--train-flows", str(flows), "--detector", "ecdf_tail"]
         return main([*base, "--set", "flow", "-o", str(output), *extra])
 
-    assert alerts(output=flows) == 1
-    assert "refusing to write the alerts over an input" in capsys.readouterr().err
+    other = tmp_path / "train.csv"
+    other.write_bytes(before)
+    base = ["alerts", str(flows), "--train-flows", str(other), "--detector", "ecdf_tail"]
+    for taken in (flows, other):
+        assert main([*base, "--set", "flow", "-o", str(taken)]) == 1
+        assert "refusing to write the alerts over an input" in capsys.readouterr().err
+    assert other.read_bytes() == before
+    other.unlink()
     assert alerts("--limit", "0") == 1
     assert "--limit must be at least 1" in capsys.readouterr().err
     assert alerts("--share", "1.5") == 1
