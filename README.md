@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, ground-truth labelling for CIC-IDS2017, and an Isolation Forest detector exist with tests. Feature engineering, alerting, evaluation metrics and the report are not implemented yet, so nothing connects flows to the detector.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and an Isolation Forest detector exist with tests. Alerting, evaluation metrics and the report are not implemented yet, and no command runs the detector on features.
 
 ## Team
 
@@ -22,6 +22,7 @@ uv run pytest
 ```bash
 uv run ntad hash path/to/capture.pcap
 uv run ntad flows path/to/capture.pcap -o flows.csv
+uv run ntad features flows.csv --set flow_context -o features.csv
 uv run ntad label flows.csv --dataset cicids2017 -o labels.csv
 uv run ntad detectors
 ```
@@ -29,6 +30,21 @@ uv run ntad detectors
 `ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
 
 Flows follow the usual conventions: a TCP flow idles out after 300 s, UDP and other protocols after 60 s, any flow is cut after 1800 s, and a closed TCP connection stops collecting packets 5 s after its FIN exchange or reset. Packets that cannot be placed in a flow are counted by reason in the summary. The capture must be in time order to within a second; one that is not is refused, and can be sorted into a copy with `reordercap`. The output is written to a temporary file and renamed, and the command refuses to write over the capture.
+
+## Features
+
+`ntad features` writes one row of numbers per flow. Two sets exist so their effect can be measured:
+
+- `flow` (34 columns) uses one flow alone: duration, packets, bytes and payload per direction, packet length mean, spread and maximum, the initiator's share of bytes, packet and byte rates, gaps between packets, SYN, FIN, RST and PSH flags, protocol, whether the responder answered, whether a TCP flow's initiator sent a SYN, and whether each port is below 1024.
+- `flow_context` adds 6 columns describing the 60 seconds before the flow started: flows its initiator opened, distinct ports and hosts the initiator contacted, flows and distinct initiators reaching the responder, and flows to the same service. The window is the 60 seconds up to and including the flow's start, and the flow counts itself. These columns need every flow of the capture, not a sample.
+
+Each column's definition is in `src/ntad/features.py`. No column is an address or a port number. Counts, byte totals, rates and times are stored as log(1 + x); packet lengths are in bytes. Nothing is fitted, so no statistics of test data can leak into training.
+
+Limits of the features:
+
+- The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
+- A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
+- Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
 
 ## Dataset and ground truth
 
