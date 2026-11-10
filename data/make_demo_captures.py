@@ -3,13 +3,14 @@
 Both are synthetic: ten minutes of invented office traffic, generated from a fixed seed so
 the files are the same every time. Addresses are private (10.20.0.0/24) or reserved for
 documentation (198.51.100.0/24, 203.0.113.0/24). Packets are cut to 96 bytes, as a capture
-taken with `tcpdump -s 96` would be, so there is no payload in them.
+taken with `tcpdump -s 96` would be. What payload remains is zeros, apart from the few
+header bytes that let Wireshark recognise a DNS or NTP message.
 
     demo-baseline.pcap  normal traffic only
     demo-suspect.pcap   the same kind of traffic, with three things planted in it:
-                        a port scan, repeated SSH logins, and a large upload
+                        a port scan, repeated connections to SSH, and a large upload
 
-Run from the repository root:  python data/make_demo_captures.py
+Rebuild them with:  python data/make_demo_captures.py
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ from pathlib import Path
 SNAPLEN = 96
 DURATION_S = 600
 MSS = 1460
-OFFLOAD_SEGMENT = 16384  # what a capture shows when the network card splits segments
+# Segment size of the large upload. A capture taken on the sending machine shows segments
+# this big when its network card does the splitting, and it keeps the file small.
+OFFLOAD_SEGMENT = 16384
 
 GATEWAY = "10.20.0.1"
 DNS = "10.20.0.2"
@@ -44,7 +47,7 @@ Packet = tuple[int, bytes, int]
 def _checksum(data: bytes) -> int:
     if len(data) % 2:
         data += b"\x00"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    total: int = sum(struct.unpack(f"!{len(data) // 2}H", data))
     while total >> 16:
         total = (total & 0xFFFF) + (total >> 16)
     return ~total & 0xFFFF
@@ -63,8 +66,11 @@ class Capture:
         self.packets: list[Packet] = []
         self._ip_id = 0
 
-    def add(self, at_us: int, src: str, dst: str, proto: int, header: bytes, payload: int) -> None:
-        """One packet. The payload is `payload` zero bytes, of which few are captured."""
+    def add(
+        self, at_us: int, src: str, dst: str, proto: int, header: bytes, payload: int,
+        start: bytes = b"",
+    ) -> None:  # fmt: skip
+        """One packet with `payload` bytes of payload: `start`, then zeros."""
         self._ip_id = (self._ip_id + 1) & 0xFFFF
         total = 20 + len(header) + payload
         ip = struct.pack(
@@ -73,7 +79,7 @@ class Capture:
         )  # fmt: skip
         ip = ip[:10] + struct.pack("!H", _checksum(ip)) + ip[12:]
         ethernet = b"\x02\x00" + _address(dst) + b"\x02\x00" + _address(src) + b"\x08\x00"
-        frame = ethernet + ip + header + bytes(payload)
+        frame = ethernet + ip + header + start + bytes(payload - len(start))
         self.packets.append((self.start_us + at_us, frame[:SNAPLEN], len(frame)))
 
     def tcp(
@@ -88,11 +94,14 @@ class Capture:
         header = header[:16] + struct.pack("!H", _checksum(pseudo + header)) + header[18:]
         self.add(at_us, src, dst, 6, header, payload)
 
-    def udp(self, at_us: int, src: str, sport: int, dst: str, dport: int, payload: int) -> None:
+    def udp(
+        self, at_us: int, src: str, sport: int, dst: str, dport: int, payload: int,
+        start: bytes = b"",
+    ) -> None:  # fmt: skip
         header = struct.pack("!HHHH", sport, dport, 8 + payload, 0)
         pseudo = _address(src) + _address(dst) + struct.pack("!BBH", 0, 17, 8 + payload)
-        header = header[:6] + struct.pack("!H", _checksum(pseudo + header) or 0xFFFF)
-        self.add(at_us, src, dst, 17, header, payload)
+        check = _checksum(pseudo + header + start) or 0xFFFF
+        self.add(at_us, src, dst, 17, header[:6] + struct.pack("!H", check), payload, start)
 
     def ping(self, at_us: int, src: str, dst: str, number: int) -> None:
         for delay, source, target, kind in ((0, src, dst, 8), (400, dst, src, 0)):
@@ -174,8 +183,12 @@ def office_traffic(capture: Capture) -> None:
 
     for _ in range(1500):  # name lookups
         at, host, sport = moment(), rng.choice(WORKSTATIONS), rng.randrange(32768, 61000)
-        capture.udp(at, host, sport, DNS, 53, rng.randrange(28, 60))
-        capture.udp(at + rng.randrange(300, 20_000), DNS, 53, host, sport, rng.randrange(44, 300))
+        # Transaction ID, flags (query, then response) and one question.
+        lookup = rng.randrange(65536)
+        query, answer = (struct.pack("!HHH", lookup, flags, 1) for flags in (0x0100, 0x8180))
+        capture.udp(at, host, sport, DNS, 53, rng.randrange(28, 60), query)
+        later = at + rng.randrange(300, 20_000)
+        capture.udp(later, DNS, 53, host, sport, rng.randrange(44, 300), answer)
     for _ in range(700):  # web browsing
         pages = [
             (rng.randrange(300, 1200), rng.randrange(800, 12_000))
@@ -199,8 +212,9 @@ def office_traffic(capture: Capture) -> None:
         capture.session(moment(), rng.choice(WORKSTATIONS[:3]), SERVER, 22, typing)
     for _ in range(80):  # clocks
         at, host = moment(), rng.choice(WORKSTATIONS)
-        capture.udp(at, host, 123, TIME_SERVER, 123, 48)
-        capture.udp(at + rng.randrange(10_000, 50_000), TIME_SERVER, 123, host, 123, 48)
+        # First byte: NTP version 4, client request, then server reply.
+        capture.udp(at, host, 123, TIME_SERVER, 123, 48, b"\x23")
+        capture.udp(at + rng.randrange(10_000, 50_000), TIME_SERVER, 123, host, 123, 48, b"\x24")
     for number in range(60):
         capture.ping(moment(), rng.choice(WORKSTATIONS), GATEWAY, number)
 
@@ -210,7 +224,8 @@ def planted_activity(capture: Capture) -> None:
     # 1. From minute 3: a scan of the server's first 1024 ports, 40 seconds.
     for port in rng.sample(range(1, 1025), 1024):
         capture.probe(180_000_000 + rng.randrange(40_000_000), INTRUDER, SERVER, port)
-    # 2. From minute 4:20: 250 SSH logins that fail, one after another.
+    # 2. From minute 4:20: 250 short connections to the SSH port, one after another, shaped
+    # like logins that fail. Only the sizes are modelled; there is no SSH in the payload.
     at = 260_000_000
     for _ in range(250):
         attempt = [(21, 21), (1400, 1100), (80, 60), (140, 80)]  # banner, keys, two tries

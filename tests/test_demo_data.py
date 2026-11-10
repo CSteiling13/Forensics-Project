@@ -34,12 +34,16 @@ def test_demo_run_puts_the_planted_activity_first(
     case = tmp_path / "case"
     assert main(["flows", str(DATA / "demo-baseline.pcap"), "-o", str(baseline)]) == 0
     args = ["investigate", str(DATA / "demo-suspect.pcap"), "--baseline", str(baseline)]
-    assert main([*args, "-o", str(case)]) == 0
     capsys.readouterr()
+    assert main([*args, "-o", str(case)]) == 0
+
+    # The numbers the README quotes.
+    summary = json.loads(capsys.readouterr().out)
+    assert (summary["flows"], summary["alerts"], summary["incidents"]) == (3749, 1299, 20)
 
     incidents = json.loads((case / "incidents.json").read_text(encoding="utf-8"))
     first = incidents[0]
-    assert first["actor"] == INTRUDER
+    assert (first["actor"], first["alerts"], first["packets"]) == (INTRUDER, 1274, 7552)
     assert first["patterns"] == ["many ports on one host", "many connections to one service"]
     # 1024 scanned ports, and the SSH logins that followed on port 22.
     assert (first["responders"], first["ports"]) == (1, 1024)
