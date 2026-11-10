@@ -378,8 +378,8 @@ def render_report(case: Case) -> str:
         "",
         f"The run ID `{case.run_id}` is a hash of the settings below, which identify the"
         " baseline and the examined flows by evidence hash, flow count and a hash of their"
-        " feature values. The same command on the same files gives the same ID, alerts and"
-        " report.",
+        " feature values. The same command on the same files and machine gives the same ID,"
+        " alerts and report.",
         "",
         "```json",
         json.dumps(settings, indent=2, sort_keys=True),

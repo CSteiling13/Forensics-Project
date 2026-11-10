@@ -82,7 +82,8 @@ def detect(
         "baseline": _input(train_flows, train),
         "examined": _input(flows, scored),
     }
-    # The same settings on the same flows always give the same ID.
+    # The same settings on the same flows give the same ID. Feature values can differ in
+    # their last bits between operating systems, and the ID with them.
     run_id = sha256_bytes(json.dumps(settings, sort_keys=True).encode("utf-8"))[:16]
 
     model = factory(seed=seed)

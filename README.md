@@ -19,7 +19,7 @@ It answers the questions an investigator starts with: which hosts behaved abnorm
 - **Incidents.** Alerts are grouped per initiating host and burst of activity, so a port scan of 139,000 flows reads as one incident with a start, an end, its targets and a pattern.
 - **Case report.** A Markdown report generated from the incidents: evidence, method, incidents largest first, detail and packet filters for each, and what the analysis cannot show.
 - **Evaluation.** With ground-truth labels (rules for CIC-IDS2017 are included), reports what share of each attack's flows alert and how many benign flows do.
-- **Repeatable.** The same capture, baseline and settings give byte-identical output and the same run ID.
+- **Repeatable.** On one machine, the same capture, baseline and settings give byte-identical output and the same run ID. On another operating system the flows, alerts, incidents and ranking are the same, but feature values can differ in their last digits, so the IDs differ.
 
 ## Setup
 
@@ -155,7 +155,7 @@ Each alert has:
 - `reasons`: the three features of the flow furthest into the tails of the training data, each with its value and `training_share`, the share of training flows, counting this one, at least that far into the same tail. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
 - `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time. ICMP errors that quote the flow's headers are kept out. Filters for flows without ports use the layer operator (`ip.src#1`), which older Wireshark versions do not have.
 
-The run ID is the first 16 hex characters of a SHA-256 over the detector, feature set, seed, share, the versions of this program, Python, NumPy and scikit-learn, and for both sets of flows their evidence hashes, their number and a hash of their flow IDs and feature values. The same run always has the same ID, and a change to any of those gives another. `--limit` is not part of it: it only shortens the file. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file.
+The run ID is the first 16 hex characters of a SHA-256 over the detector, feature set, seed, share, the versions of this program, Python, NumPy and scikit-learn, and for both sets of flows their evidence hashes, their number and a hash of their flow IDs and feature values. The same run always has the same ID, and a change to any of those gives another. `--limit` is not part of it: it only shortens the file. The command prints these settings with the threshold and the number of alerts. The same inputs give a byte-identical file on the same machine. Between Windows and Linux the logarithms behind the features round differently in the last digit: on the demonstration captures both gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order, with different run and incident IDs. Compare reports made on one machine.
 
 Checked with tshark 4.6.4 on the Friday capture of CIC-IDS2017: for five flows (TCP with 61 and with 2 packets, UDP, ICMP and SCTP) the filter selected exactly as many frames as the flow has packets. Not checked: other Wireshark versions, the GUI, IPv6 flows on real traffic.
 
