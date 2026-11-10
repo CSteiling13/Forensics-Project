@@ -361,3 +361,33 @@ def write_flows_csv(flows: Iterable[Flow], out: TextIO) -> int:
         )
         count += 1
     return count
+
+
+def read_flows_csv(source: TextIO) -> Iterator[Flow]:
+    """Read back what write_flows_csv wrote."""
+    reader = csv.reader(source)
+    if tuple(next(reader, ())) != FLOW_COLUMNS:
+        raise FlowError("not a flow CSV: the header does not match")
+    width = len(_DIRECTION_FIELDS)
+    for row in reader:
+        if len(row) != len(FLOW_COLUMNS):
+            raise FlowError(f"flow CSV line {reader.line_num}: expected {len(FLOW_COLUMNS)} fields")
+        try:
+            numbers = [int(value) for value in row[10:]]
+            yield Flow(
+                flow_id=row[0],
+                evidence_sha256=row[1],
+                key=FlowKey(row[2], int(row[3]), row[4], int(row[5]), int(row[6])),
+                ts_start_ns=int(row[7]),
+                ts_end_ns=int(row[8]),
+                end_reason=row[9],
+                fwd=DirectionStats(*numbers[:width]),
+                bwd=DirectionStats(*numbers[width : 2 * width]),
+                iat_count=numbers[-5],
+                iat_sum_ns=numbers[-4],
+                iat_min_ns=numbers[-3],
+                iat_max_ns=numbers[-2],
+                iat_sq_sum_ns2=numbers[-1],
+            )
+        except ValueError as exc:
+            raise FlowError(f"flow CSV line {reader.line_num}: {exc}") from exc

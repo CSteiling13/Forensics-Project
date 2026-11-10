@@ -8,7 +8,7 @@ import pytest
 from ntad import __version__
 from ntad.cli import main
 from ntad.integrity import sha256_file
-from pcap_fixture import CLIENT, SERVER, udp, write_pcap
+from pcap_fixture import CLIENT, SERVER, T0, tcp, udp, write_pcap
 
 SHA256_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -119,3 +119,78 @@ def test_failed_extraction_leaves_no_output_file(
 
     assert output.read_text(encoding="utf-8") == "previous run\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["flows.csv", "unsorted.pcap", "wifi.pcap"]
+
+
+def test_label_writes_one_label_per_flow(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 172.16.0.1 to 192.168.10.50 port 21 at the start of the FTP brute force.
+    start_us = 1499170672838272 - T0
+    capture = write_pcap(
+        tmp_path / "c.pcap",
+        [
+            (start_us, tcp("172.16.0.1", 50000, "192.168.10.50", 21, 0x18, b"USER a")),
+            (start_us + 10, udp(CLIENT, 1, SERVER, 2)),
+        ],
+    )
+    flows = tmp_path / "flows.csv"
+    labels = tmp_path / "labels.csv"
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    capsys.readouterr()
+
+    assert main(["label", str(flows), "--dataset", "cicids2017", "-o", str(labels)]) == 0
+
+    summary = json.loads(capsys.readouterr().out)
+    assert summary == {
+        "output": str(labels),
+        "flows": 2,
+        "labels": {"BENIGN": 1, "FTP-Patator": 1},
+    }
+    rows = labels.read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "flow_id,label,attempted"
+    assert sorted(row.split(",", 1)[1] for row in rows[1:]) == ["BENIGN,", "FTP-Patator,"]
+
+
+def test_label_failures_leave_no_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    not_flows = tmp_path / "notes.csv"
+    not_flows.write_text("a,b\n", encoding="utf-8")
+    labels = tmp_path / "labels.csv"
+
+    assert main(["label", str(not_flows), "--dataset", "cicids2017", "-o", str(labels)]) == 1
+    assert "error: not a flow CSV" in capsys.readouterr().err
+    assert (
+        main(["label", str(tmp_path / "absent"), "--dataset", "cicids2017", "-o", str(labels)]) == 1
+    )
+    assert "error:" in capsys.readouterr().err
+    assert main(["label", str(not_flows), "--dataset", "cicids2017", "-o", str(not_flows)]) == 1
+    assert "refusing to write the labels over the flows" in capsys.readouterr().err
+
+    assert not_flows.read_text(encoding="utf-8") == "a,b\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["notes.csv"]
+
+
+def test_an_input_named_like_the_temporary_file_survives(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap.partial", [(0, udp(CLIENT, 1, SERVER, 2))])
+    flows = tmp_path / "flows.csv.partial"
+    flows.write_text("a,b\n", encoding="utf-8")
+    before = capture.read_bytes()
+
+    assert main(["flows", str(capture), "-o", str(tmp_path / "c.pcap")]) == 1
+    assert "File exists" in capsys.readouterr().err
+    args = ["label", str(flows), "--dataset", "cicids2017", "-o", str(tmp_path / "flows.csv")]
+    assert main(args) == 1
+    assert "File exists" in capsys.readouterr().err
+
+    assert capture.read_bytes() == before
+    assert flows.read_text(encoding="utf-8") == "a,b\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap.partial", "flows.csv.partial"]
+
+
+def test_flows_reports_a_missing_output_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    assert main(["flows", str(capture), "-o", str(tmp_path / "absent" / "flows.csv")]) == 1
+    assert "error:" in capsys.readouterr().err

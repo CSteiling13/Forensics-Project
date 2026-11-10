@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, and an Isolation Forest detector exist with tests. Feature engineering, alerting, evaluation and the report are not implemented yet, so nothing connects flows to the detector.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, ground-truth labelling for CIC-IDS2017, and an Isolation Forest detector exist with tests. Feature engineering, alerting, evaluation metrics and the report are not implemented yet, so nothing connects flows to the detector.
 
 ## Team
 
@@ -22,12 +22,27 @@ uv run pytest
 ```bash
 uv run ntad hash path/to/capture.pcap
 uv run ntad flows path/to/capture.pcap -o flows.csv
+uv run ntad label flows.csv --dataset cicids2017 -o labels.csv
 uv run ntad detectors
 ```
 
 `ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
 
 Flows follow the usual conventions: a TCP flow idles out after 300 s, UDP and other protocols after 60 s, any flow is cut after 1800 s, and a closed TCP connection stops collecting packets 5 s after its FIN exchange or reset. Packets that cannot be placed in a flow are counted by reason in the summary. The capture must be in time order to within a second; one that is not is refused, and can be sorted into a copy with `reordercap`. The output is written to a temporary file and renamed, and the command refuses to write over the capture.
+
+## Dataset and ground truth
+
+Development and evaluation use the CIC-IDS2017 packet captures (Sharafaldin, Habibi Lashkari and Ghorbani, ICISSP 2018): five days of traffic from a small office network, Monday benign and Tuesday to Friday with scripted attacks.
+
+The labels that ship with that dataset have documented errors, so `ntad label` does not use them. It applies the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018" (IEEE CNS 2022) to our own flows. Each rule is a time window for the flow's first packet plus endpoints, ports and bounds on a few counters; the rules are in `src/ntad/evaluation/cicids2017.toml` in the order of the published notebook, and the last rule that matches a flow decides. A flow no rule matches is `BENIGN`.
+
+`labels.csv` has one row per flow: `flow_id`, `label`, and `attempted`. `attempted` is filled for flows that belong to an attack but did not carry it out, such as a handshake with no request, and holds the category number used by the labelling logic's authors. Whether those count as attacks is a choice for the evaluation, so they are kept apart.
+
+Limits of the labels:
+
+- The rules were written for flows cut by a different tool with different timeouts. Conditions on addresses, ports and start time carry over directly. Conditions on packet counts, payload totals and duration are applied to our flows as they are, and can fall differently where the two tools split a connection differently.
+- One published exception is not applied: benign flows during the third port scan on Thursday identified by a largest payload of 408 bytes, which our flow records do not carry.
+- A rule names the initiator and responder, so traffic the victim appears to start is not covered. That happens when a flow's first packets were not captured, and when a reply is recorded just before its request: a reset answering a scan probe can then form a one-packet flow of its own, from the victim, labelled `BENIGN`.
 
 Captures and datasets are never committed. Keep them outside the repository.
 

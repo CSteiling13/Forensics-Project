@@ -20,6 +20,7 @@ from ntad.flows import (
     FlowConfig,
     FlowError,
     FlowExtractor,
+    read_flows_csv,
     write_flows_csv,
 )
 from ntad.integrity import register_evidence, sha256_file
@@ -797,3 +798,32 @@ def test_many_unfinished_fragment_trains_are_bounded(tmp_path: Path) -> None:
     (flow,), stats = extract(capture(tmp_path, records))
     assert flow.fwd.packets == len(records) - 1
     assert stats.skipped == {"fragment": 1}
+
+
+def test_flows_read_back_from_csv_equal_the_originals(tmp_path: Path) -> None:
+    records = [*tcp_session(), (seconds(2), udp(CLIENT, 5353, SERVER, 53, b"query"))]
+    flows, _ = extract(capture(tmp_path, records))
+    assert len(flows) == 2
+    out = io.StringIO()
+    write_flows_csv(flows, out)
+
+    assert list(read_flows_csv(io.StringIO(out.getvalue()))) == flows
+
+
+def test_reading_a_damaged_flow_csv_fails_with_the_line(tmp_path: Path) -> None:
+    flows, _ = extract(capture(tmp_path, tcp_session()))
+    out = io.StringIO()
+    write_flows_csv(flows, out)
+    header, row = out.getvalue().splitlines()
+
+    for text in ("", "flow_id,label\n"):
+        with pytest.raises(FlowError, match="not a flow CSV"):
+            list(read_flows_csv(io.StringIO(text)))
+    with pytest.raises(FlowError, match="line 2: expected"):
+        list(read_flows_csv(io.StringIO(f"{header}\n{row},1\n")))
+    not_a_number = row.rsplit(",", 1)[0] + ",x"
+    with pytest.raises(FlowError, match="line 2: invalid literal"):
+        list(read_flows_csv(io.StringIO(f"{header}\n{not_a_number}\n")))
+    bad_reason = row.replace(f",{flows[0].end_reason},", ",melted,")
+    with pytest.raises(FlowError, match="line 2: end_reason"):
+        list(read_flows_csv(io.StringIO(f"{header}\n{bad_reason}\n")))
