@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import numpy as np
 import pytest
 
-from ntad.registry import DETECTORS, Detector, FeatureMatrix, Registry, RegistryError, Scores
+from ntad.registry import Detector, FeatureMatrix, Registry, RegistryError, Scores
 
 
 class _RowSum:
@@ -79,7 +79,3 @@ def test_object_without_score_is_not_a_detector() -> None:
         def fit(self, features: FeatureMatrix, feature_names: Sequence[str]) -> None: ...
 
     assert not isinstance(FitOnly(), Detector)
-
-
-def test_no_detectors_are_registered_yet() -> None:
-    assert DETECTORS.names() == ()

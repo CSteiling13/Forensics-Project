@@ -35,11 +35,9 @@ def test_hash_reports_missing_file_on_stderr_and_fails(
     assert "error: evidence file not found" in captured.err
 
 
-def test_detectors_lists_nothing_before_any_are_registered(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_detectors_lists_registered_names(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["detectors"]) == 0
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out.splitlines() == ["isolation_forest"]
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:

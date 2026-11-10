@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
+import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
 from ntad.integrity import IntegrityError, register_evidence
 from ntad.registry import DETECTORS
