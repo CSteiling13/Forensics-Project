@@ -12,7 +12,7 @@ from ntad.integrity import (
     verify_evidence,
 )
 
-# Published SHA-256 test vectors (FIPS 180-2 examples).
+# FIPS 180-2 test vectors
 SHA256_EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 SHA256_ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -31,7 +31,7 @@ def test_sha256_matches_published_vectors(tmp_path: Path) -> None:
 def test_sha256_handles_files_larger_than_one_chunk(tmp_path: Path) -> None:
     import hashlib
 
-    data = bytes(range(256)) * 5000  # 1.28 MB, more than one 1 MiB chunk
+    data = bytes(range(256)) * 5000  # larger than one read chunk
     assert sha256_file(_write(tmp_path, data)) == hashlib.sha256(data).hexdigest()
 
 

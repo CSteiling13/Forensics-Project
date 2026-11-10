@@ -1,4 +1,4 @@
-"""Command-line entry point. Parses arguments and calls the library; holds no logic."""
+"""Command-line interface."""
 
 from __future__ import annotations
 
@@ -15,19 +15,18 @@ from ntad.registry import DETECTORS
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ntad", description=__doc__)
+    parser = argparse.ArgumentParser(prog="ntad")
     parser.add_argument("--version", action="version", version=f"ntad {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    hash_cmd = commands.add_parser("hash", help="print name, size and SHA-256 of evidence files")
-    hash_cmd.add_argument("files", nargs="+", type=Path, help="capture files (opened read-only)")
+    hash_cmd = commands.add_parser("hash", help="print name, size and SHA-256 of capture files")
+    hash_cmd.add_argument("files", nargs="+", type=Path)
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the command line and return a process exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
         try:

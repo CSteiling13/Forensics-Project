@@ -9,8 +9,6 @@ from ntad.registry import DETECTORS, Detector, FeatureMatrix, Registry, Registry
 
 
 class _RowSum:
-    """Minimal detector used to check the protocol."""
-
     def fit(self, features: FeatureMatrix, feature_names: Sequence[str]) -> None:
         self.names = tuple(feature_names)
 
@@ -84,5 +82,4 @@ def test_object_without_score_is_not_a_detector() -> None:
 
 
 def test_no_detectors_are_registered_yet() -> None:
-    # Update this when the first detector lands in ntad.detectors.
     assert DETECTORS.names() == ()
