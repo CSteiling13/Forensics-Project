@@ -39,7 +39,7 @@ def test_hash_reports_missing_file_on_stderr_and_fails(
 
 def test_detectors_lists_registered_names(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["detectors"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["isolation_forest"]
+    assert capsys.readouterr().out.splitlines() == ["ecdf_tail", "isolation_forest"]
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -235,3 +235,111 @@ def test_features_failures_leave_no_output(
 
     assert not_flows.read_text(encoding="utf-8") == "a,b\n"
     assert [p.name for p in tmp_path.iterdir()] == ["notes.csv"]
+
+
+def test_evaluate_writes_a_repeatable_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    start_us = 1499170672838272 - T0  # start of the FTP brute force in CIC-IDS2017
+    attack = (start_us, tcp("172.16.0.1", 50000, "192.168.10.50", 21, 0x18, b"USER a" * 200))
+    later = start_us + 1_000_000
+    benign = [
+        (later + n * 1000, udp(CLIENT, 1000 + n, SERVER, 53, b"q" * (20 + n % 5)))
+        for n in range(40)
+    ]
+    capture = write_pcap(tmp_path / "c.pcap", [attack, *benign])
+    flows, labels, report = (tmp_path / n for n in ("flows.csv", "labels.csv", "report.json"))
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    assert main(["label", str(flows), "--dataset", "cicids2017", "-o", str(labels)]) == 0
+    capsys.readouterr()
+    args = [
+        "evaluate",
+        "--train-flows",
+        str(flows),
+        "--test-flows",
+        str(flows),
+        "--test-labels",
+        str(labels),
+        "--detector",
+        "isolation_forest",
+        "--set",
+        "flow",
+        "--seeds",
+        "1",
+        "2",
+        "--fpr",
+        "0.05",
+        "-o",
+        str(report),
+    ]
+
+    assert main(args) == 0
+
+    printed = json.loads(capsys.readouterr().out)
+    written = json.loads(report.read_text(encoding="utf-8"))
+    assert printed == written["metrics"]
+    assert written["seeds"] == [1, 2]
+    assert written["test"]["by_label"]["FTP-Patator"] == {"flows": 1, "attempted": 0}
+    assert written["test"]["evidence_sha256"] == [sha256_file(capture)]
+    assert written["metrics"]["roc_auc"]["mean"] == 1.0
+    assert list(written["metrics"]["at_false_positive_rate"]) == ["0.05"]
+    first = report.read_bytes()
+    assert main(args) == 0
+    assert report.read_bytes() == first
+
+
+def test_evaluate_failures_leave_no_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    other = write_pcap(tmp_path / "d.pcap", [(0, udp(CLIENT, 3, SERVER, 4))])
+    flows, other_flows, labels = (tmp_path / n for n in ("flows.csv", "other.csv", "labels.csv"))
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    assert main(["flows", str(other), "-o", str(other_flows)]) == 0
+    assert main(["label", str(other_flows), "--dataset", "cicids2017", "-o", str(labels)]) == 0
+    capsys.readouterr()
+    before = sorted(p.name for p in tmp_path.iterdir())
+
+    def evaluate(test_labels: Path, output: Path) -> int:
+        return main(
+            [
+                "evaluate",
+                "--train-flows",
+                str(flows),
+                "--test-flows",
+                str(flows),
+                "--test-labels",
+                str(test_labels),
+                "--detector",
+                "ecdf_tail",
+                "--set",
+                "flow",
+                "-o",
+                str(output),
+            ]
+        )
+
+    assert evaluate(labels, tmp_path / "report.json") == 1
+    assert "error: 1 test flows have no label" in capsys.readouterr().err
+    assert evaluate(flows, tmp_path / "report.json") == 1
+    assert "error: not a label CSV" in capsys.readouterr().err
+    for taken in (labels, flows):
+        assert evaluate(labels, taken) == 1
+        assert "refusing to write the report over an input" in capsys.readouterr().err
+    assert evaluate(capture, tmp_path / "report.json") == 1
+    assert "error:" in capsys.readouterr().err
+    huge = tmp_path / "huge.csv"
+    huge.write_text("flow_id,label,attempted\n" + "x" * 200_000 + ",BENIGN,\n", encoding="utf-8")
+    assert evaluate(huge, tmp_path / "report.json") == 1
+    assert "error: field larger than field limit" in capsys.readouterr().err
+    huge.unlink()
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    own = tmp_path / "own.csv"
+    assert main(["label", str(flows), "--dataset", "cicids2017", "-o", str(own)]) == 0
+    capsys.readouterr()
+    assert evaluate(own, folder) == 1
+    assert "error:" in capsys.readouterr().err
+    folder.rmdir()
+    own.unlink()
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
