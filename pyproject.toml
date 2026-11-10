@@ -5,6 +5,7 @@ description = "Network traffic anomaly detection pipeline with forensic traceabi
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "dpkt>=1.9.8",
     "numpy>=2.1",
     "scikit-learn>=1.6",
 ]
@@ -50,7 +51,7 @@ select = [
     "RUF",
 ]
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S311"]
 "src/ntad/cli.py" = ["T20"]
 
 [tool.mypy]
@@ -61,8 +62,8 @@ files = ["src", "tests"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-# scikit-learn ships no type information.
-module = ["sklearn.*"]
+# These libraries ship no type information.
+module = ["sklearn.*", "dpkt.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
