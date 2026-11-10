@@ -82,7 +82,7 @@ def test_hand_computed_tcp_flow() -> None:
             len_min=40,
             len_max=1500,
             len_sq_sum=40**2 + 1500**2,
-            syn=1,
+            syn=3,
             rst=1,
             psh=1,
             ack=2,
@@ -113,7 +113,7 @@ def test_hand_computed_tcp_flow() -> None:
         "log_iat_std_ms": math.log1p(math.sqrt(125)),  # deviations -15, -5, 5, 15
         "log_iat_max_ms": math.log1p(40),
         "log_fwd_syn": math.log1p(1),
-        "log_bwd_syn": math.log1p(1),
+        "log_bwd_syn": math.log1p(3),
         "log_fwd_fin": math.log1p(1),
         "log_bwd_fin": 0.0,
         "log_fwd_rst": 0.0,
@@ -156,7 +156,14 @@ def test_single_packet_flow_has_zeros_not_nan() -> None:
 def test_protocol_and_port_flags() -> None:
     icmp = features_of(make_flow(proto=1, sport=0, dport=0))
     assert (icmp["is_icmp"], icmp["dst_port_is_system"], icmp["src_port_is_system"]) == (1, 0, 0)
+    assert (icmp["is_udp"], icmp["is_tcp"]) == (0.0, 0.0)
     assert features_of(make_flow(proto=58, sport=0, dport=0))["is_icmp"] == 1.0
+    dns = features_of(make_flow(proto=17, sport=53, dport=53))
+    assert (dns["dst_port_is_system"], dns["src_port_is_system"]) == (1.0, 1.0)
+    assert features_of(make_flow(proto=132, dport=22))["dst_port_is_system"] == 1.0
+    assert features_of(make_flow(proto=47, sport=0, dport=0))["is_udp"] == 0.0
+    answered = make_flow(sport=22, dport=50000, bwd=DirectionStats(packets=1, bytes=40, syn=1))
+    assert features_of(answered)["tcp_without_syn"] == 1.0
     midstream = features_of(make_flow(sport=22, dport=50000))
     assert (midstream["tcp_without_syn"], midstream["src_port_is_system"]) == (1.0, 1.0)
     assert midstream["dst_port_is_system"] == 0.0
@@ -236,6 +243,31 @@ def test_context_window_drops_flows_exactly_one_window_old() -> None:
     assert context_of(flows, window_s=61)[2]["src_flows"] == 3
 
 
+def test_ports_and_hosts_leave_the_window_with_their_flows() -> None:
+    flows = [
+        make_flow(0, A, dst=B, dport=1, name=1),
+        make_flow(30, A, dst=WEB, dport=2, name=2),
+        make_flow(70, A, dst=WEB, dport=2, name=3),
+    ]
+    last = context_of(flows)[2]
+    assert (last["src_flows"], last["src_dst_ports"], last["src_dst_hosts"]) == (2, 1, 1)
+
+    flows = [
+        make_flow(0, B, dst=WEB, name=1),
+        make_flow(30, A, dst=WEB, name=2),
+        make_flow(70, A, dst=WEB, sport=40001, name=3),
+    ]
+    last = context_of(flows)[2]
+    assert (last["dst_flows"], last["dst_src_hosts"], last["service_flows"]) == (2, 1, 2)
+
+
+def test_default_window_is_sixty_seconds() -> None:
+    flows = [make_flow(0, name=1), make_flow(45, name=2), make_flow(60, name=3)]
+    table = build_features(flows, "flow_context")
+    column = table.names.index("log_src_flows")
+    assert [round(math.expm1(v)) for v in table.matrix[:, column]] == [1, 2, 2]
+
+
 def test_context_follows_start_time_not_input_order() -> None:
     flows = [
         make_flow(20, dport=3, name=3),
@@ -281,8 +313,20 @@ def test_bad_arguments_are_rejected() -> None:
         build_features([], "payload")
     with pytest.raises(FeatureError, match="unknown feature set"):
         describe_features("payload")
-    with pytest.raises(FeatureError, match="context_window_s must be positive"):
-        build_features([], "flow_context", context_window_s=0)
+    for window in (0, -1, 1e-10, math.nan, math.inf):
+        with pytest.raises(FeatureError, match="context_window_s must be at least 1 ns"):
+            build_features([], "flow_context", context_window_s=window)
+    with pytest.raises(FeatureError, match="repeat a flow ID"):
+        build_features([make_flow(name=7), make_flow(1, name=7)])
+
+
+def test_impossible_counters_are_reported_with_the_flow() -> None:
+    negative = make_flow(fwd=DirectionStats(packets=1, bytes=-784), name=9)
+    with pytest.raises(FeatureError, match=f"flow {9:032x} has counters no capture produces"):
+        build_features([negative])
+    huge = make_flow(duration_ns=5, iat=(2, 5, 1, 4, 10**400), name=9)
+    with pytest.raises(FeatureError, match="has counters no capture produces"):
+        build_features([huge])
 
 
 def test_features_csv_round_trips_every_value() -> None:

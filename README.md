@@ -35,10 +35,16 @@ Flows follow the usual conventions: a TCP flow idles out after 300 s, UDP and ot
 
 `ntad features` writes one row of numbers per flow. Two sets exist so their effect can be measured:
 
-- `flow` (34 columns) uses one flow alone: duration, packets, bytes and payload per direction, packet length mean, spread and maximum, the initiator's share of bytes, packet and byte rates, gaps between packets, SYN, FIN, RST and PSH flags, protocol, whether the responder answered, whether the start of a TCP flow was seen, and whether each port is below 1024.
-- `flow_context` adds 6 columns describing the 60 seconds before the flow started: flows its initiator opened, distinct ports and hosts the initiator contacted, flows and distinct initiators reaching the responder, and flows to the same service. A port scan is ordinary flow by flow and only stands out this way. These columns need every flow of the capture, not a sample.
+- `flow` (34 columns) uses one flow alone: duration, packets, bytes and payload per direction, packet length mean, spread and maximum, the initiator's share of bytes, packet and byte rates, gaps between packets, SYN, FIN, RST and PSH flags, protocol, whether the responder answered, whether a TCP flow's initiator sent a SYN, and whether each port is below 1024.
+- `flow_context` adds 6 columns describing the 60 seconds before the flow started: flows its initiator opened, distinct ports and hosts the initiator contacted, flows and distinct initiators reaching the responder, and flows to the same service. The window is the 60 seconds up to and including the flow's start, and the flow counts itself. These columns need every flow of the capture, not a sample.
 
-Each column's definition is in `src/ntad/features.py`. No column identifies a host: there are no addresses and no port numbers, so a detector cannot learn who the attacker was in the training data. Counts, sizes and times are stored as log(1 + x). Nothing is fitted, so no statistics of test data can leak into training.
+Each column's definition is in `src/ntad/features.py`. No column is an address or a port number. Counts, byte totals, rates and times are stored as log(1 + x); packet lengths are in bytes. Nothing is fitted, so no statistics of test data can leak into training.
+
+Limits of the features:
+
+- The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
+- A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
+- Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
 
 ## Dataset and ground truth
 

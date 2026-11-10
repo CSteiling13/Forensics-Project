@@ -1,8 +1,8 @@
 """Flow records to the numeric matrix detectors take.
 
-No feature identifies a host: addresses and raw port numbers are left out, so a detector
-cannot learn who the attacker was. Nothing is fitted here. Heavy-tailed counts, sizes and
-times go through log(1 + x), which is fixed and needs no training data.
+No column is an address or a port number. Nothing is fitted here. Counts, byte totals,
+rates and times go through log(1 + x), which is fixed and needs no training data. Packet
+lengths stay in bytes.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from ntad.registry import FeatureMatrix
 _ICMP = (1, 58)
 _NS_PER_MS = 10**6
 _NS_PER_S = 10**9
-_SYSTEM_PORTS = 1024  # ports below this are assigned to system services (RFC 6335)
+_SYSTEM_PORTS = 1024  # System Ports are 0 to 1023 (RFC 6335, section 6)
 
 
 class FeatureError(ValueError):
@@ -156,7 +156,8 @@ _FLOW_FEATURES = (
     _FlowFeature("no_reply", "1 if the responder sent nothing", lambda f: float(not f.bwd.packets)),
     _FlowFeature(
         "tcp_without_syn",
-        "1 for a TCP flow whose initiator sent no SYN, so its start was not seen",
+        "1 for a TCP flow whose initiator sent no SYN: a continuation or a late capture, "
+        "so its direction is a guess",
         lambda f: float(f.key.proto == TCP and not f.fwd.syn),
     ),
     _FlowFeature(
@@ -271,6 +272,13 @@ def _context_rows(flows: Sequence[Flow], window_ns: int) -> list[list[float]]:
     return rows
 
 
+def _flow_row(flow: Flow) -> list[float]:
+    try:
+        return [feature.value(flow) for feature in _FLOW_FEATURES]
+    except (ValueError, OverflowError) as exc:
+        raise FeatureError(f"flow {flow.flow_id} has counters no capture produces: {exc}") from exc
+
+
 def build_features(
     flows: Sequence[Flow],
     feature_set: str = "flow",
@@ -278,9 +286,11 @@ def build_features(
 ) -> FeatureTable:
     """Rows are in the order of `flows`. Context features need every flow of the capture."""
     names = _names(feature_set)
-    if context_window_s <= 0:
-        raise FeatureError(f"context_window_s must be positive, got {context_window_s}")
-    rows = [[feature.value(flow) for feature in _FLOW_FEATURES] for flow in flows]
+    if not math.isfinite(context_window_s) or context_window_s * _NS_PER_S < 1:
+        raise FeatureError(f"context_window_s must be at least 1 ns, got {context_window_s}")
+    if len({flow.flow_id for flow in flows}) != len(flows):
+        raise FeatureError("flows repeat a flow ID")
+    rows = [_flow_row(flow) for flow in flows]
     if len(names) > len(_FLOW_FEATURES):
         context = _context_rows(flows, round(context_window_s * _NS_PER_S))
         rows = [row + extra for row, extra in zip(rows, context, strict=True)]
