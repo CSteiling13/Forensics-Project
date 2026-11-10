@@ -174,6 +174,10 @@ Limits of the labels:
 
 Captures and datasets are never committed. Keep them outside the repository.
 
+## Contributing
+
+How we split work and avoid collisions is in [CONTRIBUTING.md](CONTRIBUTING.md). Open work is tracked in the [issues](../../issues).
+
 ## Development checks
 
 These need the development tools, which `uv sync` installs.
