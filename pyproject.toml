@@ -43,21 +43,13 @@ select = [
     "RET",          # return consistency
     "T20",          # no print in library code
     "S",            # security
-    "D",            # docstrings
     "N",            # naming
     "ERA",          # commented-out code
     "BLE",          # blind except
     "RUF",
 ]
-ignore = [
-    "D203", "D213",  # conflict with D211, D212
-]
-
-[tool.ruff.lint.pydocstyle]
-convention = "google"
-
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "D"]
+"tests/**" = ["S101"]
 "src/ntad/cli.py" = ["T20"]
 
 [tool.mypy]

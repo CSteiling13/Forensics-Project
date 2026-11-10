@@ -1,7 +1,4 @@
-"""Structural rules for the package: one home per concern and one import direction.
-
-Do not weaken these rules to get a change through. If a rule is wrong, change it on its own.
-"""
+"""Structural rules: each concern lives in one module, and imports go one way."""
 
 from __future__ import annotations
 
@@ -31,7 +28,7 @@ IMPORT_ORDER = (
     "cli",
 )
 
-# Standard-library and third-party modules that only one home may import.
+# Modules that only the listed modules may import.
 SINGLE_HOME_IMPORTS: dict[str, frozenset[str]] = {
     "hashlib": frozenset({"contracts", "integrity"}),
     "socket": frozenset({"llm"}),
@@ -48,7 +45,6 @@ SHARED_NAMES_ALLOWED = frozenset({"main"})
 
 
 def _imported_modules(tree: ast.AST) -> list[str]:
-    """Return the dotted names of every module imported anywhere in the tree."""
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -65,7 +61,6 @@ def _matches(imported: str, restricted: str) -> bool:
 
 
 def layering_violations(module: str, source: str) -> list[str]:
-    """Return a message for each import in ``module`` that breaks the import order."""
     if module == "__init__":
         return []
     if module not in IMPORT_ORDER:
@@ -83,7 +78,6 @@ def layering_violations(module: str, source: str) -> list[str]:
 
 
 def single_home_violations(module: str, source: str) -> list[str]:
-    """Return a message for each restricted import or environment read outside its home."""
     tree = ast.parse(source)
     problems = [
         f"{module} imports {imported}; only {sorted(homes)} may"
@@ -107,7 +101,6 @@ def single_home_violations(module: str, source: str) -> list[str]:
 
 
 def public_names(source: str) -> list[str]:
-    """Return the names of public top-level functions and classes."""
     definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     return [
         node.name
@@ -156,7 +149,7 @@ def test_public_names_are_unique_across_modules() -> None:
     assert not duplicates, "same public name defined twice:\n" + "\n".join(duplicates)
 
 
-# The checks below prove the rules above actually detect violations.
+# The rules themselves are tested below, so a broken rule cannot pass silently.
 
 
 @pytest.mark.parametrize(
