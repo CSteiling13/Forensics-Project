@@ -4,7 +4,15 @@ import dataclasses
 
 import pytest
 
-from ntad.contracts import Alert, ContractError, EvidenceFile, FlowKey, flow_id
+from ntad.contracts import (
+    Alert,
+    ContractError,
+    DirectionStats,
+    EvidenceFile,
+    Flow,
+    FlowKey,
+    flow_id,
+)
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -127,3 +135,40 @@ def test_alert_accepts_a_valid_record() -> None:
 def test_alert_rejects_untraceable_or_invalid_records(overrides: dict[str, object]) -> None:
     with pytest.raises(ContractError):
         _alert(**overrides)
+
+
+def _flow(**overrides: object) -> Flow:
+    fields: dict[str, object] = {
+        "flow_id": "f" * 32,
+        "evidence_sha256": SHA_A,
+        "key": _key(),
+        "ts_start_ns": 10,
+        "ts_end_ns": 25,
+        "fwd": DirectionStats(packets=2),
+        "bwd": DirectionStats(packets=1),
+        "iat_min_ns": 5,
+        "iat_max_ns": 10,
+        "iat_sq_sum_ns2": 125,
+        "end_reason": "eof",
+    }
+    fields.update(overrides)
+    return Flow(**fields)  # type: ignore[arg-type]
+
+
+def test_flow_duration_and_packet_total() -> None:
+    flow = _flow()
+    assert (flow.duration_ns, flow.packets) == (15, 3)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ts_end_ns": 9},
+        {"end_reason": "finished"},
+        {"evidence_sha256": "short"},
+        {"fwd": DirectionStats(), "bwd": DirectionStats()},
+    ],
+)
+def test_flow_rejects_inconsistent_records(overrides: dict[str, object]) -> None:
+    with pytest.raises(ContractError):
+        _flow(**overrides)

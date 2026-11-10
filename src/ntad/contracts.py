@@ -81,6 +81,63 @@ def flow_id(key: FlowKey, ts_start_ns: int, evidence_sha256: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class DirectionStats:
+    """Counters for one direction of a flow. Lengths are IP datagram lengths in bytes."""
+
+    packets: int = 0
+    bytes: int = 0
+    payload_bytes: int = 0  # transport payload only
+    len_min: int = 0
+    len_max: int = 0
+    len_sq_sum: int = 0  # sum of squared lengths, for the variance
+    syn: int = 0
+    fin: int = 0
+    rst: int = 0
+    psh: int = 0
+    ack: int = 0
+    urg: int = 0
+
+
+# Why a flow ended: timeout (idle, active), TCP close (fin, rst), or the capture ran out (eof).
+END_REASONS = ("idle", "active", "fin", "rst", "eof")
+
+
+@dataclass(frozen=True, slots=True)
+class Flow:
+    """A bidirectional flow. fwd is initiator to responder, bwd the reverse."""
+
+    flow_id: str
+    evidence_sha256: str
+    key: FlowKey  # src is the initiator
+    ts_start_ns: int
+    ts_end_ns: int
+    fwd: DirectionStats
+    bwd: DirectionStats
+    # Gaps between consecutive packets of the flow, either direction.
+    iat_min_ns: int
+    iat_max_ns: int
+    iat_sq_sum_ns2: int
+    end_reason: str
+
+    def __post_init__(self) -> None:
+        _require_sha256(self.evidence_sha256, "evidence_sha256")
+        if self.ts_end_ns < self.ts_start_ns:
+            raise ContractError("ts_end_ns is before ts_start_ns")
+        if self.end_reason not in END_REASONS:
+            raise ContractError(f"end_reason must be one of {END_REASONS}, got {self.end_reason!r}")
+        if self.packets < 1:
+            raise ContractError("a flow has at least one packet")
+
+    @property
+    def duration_ns(self) -> int:
+        return self.ts_end_ns - self.ts_start_ns
+
+    @property
+    def packets(self) -> int:
+        return self.fwd.packets + self.bwd.packets
+
+
+@dataclass(frozen=True, slots=True)
 class Alert:
     flow_id: str
     evidence_sha256: str
