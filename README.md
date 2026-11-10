@@ -105,7 +105,7 @@ Every command has `--help`. A bad input gives a one-line error and a non-zero ex
 | Path | Content |
 |---|---|
 | `src/ntad/` | The tool. One module per stage: `integrity`, `capture`, `flows`, `features`, `detectors/`, `alerts`, `narrative`, `evaluation/`, `pipeline`, `cli`, plus `contracts` (record types shared by all stages) and `registry` (the detector interface) |
-| `tests/` | Unit and end-to-end tests. Captures used by tests are built in code |
+| `tests/` | Unit and end-to-end tests. Their captures are built in code, apart from the two demonstration captures. `tshark_comparison.py` checks flows against tshark |
 | `docs/` | The check of flow extraction against tshark. The written report and the slides go here |
 | `data/` | Two synthetic demonstration captures and the script that builds them. Real captures are kept out of the repository |
 

@@ -1,15 +1,9 @@
 """Compare ntad's flows with tshark's reading of the same capture.
 
-tshark decodes each packet with Wireshark's dissectors. Its packets are grouped here by
-conversation, meaning the two endpoints and the protocol, and compared with ntad's flows
-grouped the same way: which conversations exist, and the packets and IP bytes of each.
-One conversation can be several ntad flows, because ntad also cuts on timeouts and after
-a TCP close, so the flow counts are reported beside tshark's TCP stream count and are not
-expected to be equal.
+Both tools' packets are grouped by conversation (the two endpoints and the protocol) and
+the packets and IP bytes of each conversation are compared. Needs tshark.
 
     uv run python tests/tshark_comparison.py CAPTURE [--tshark PATH]
-
-Not part of the test suite: it needs tshark, and a capture of real size takes minutes.
 """
 
 from __future__ import annotations
@@ -22,6 +16,7 @@ import sys
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from ntad.capture import ICMP, ICMPV6, SCTP, TCP, UDP
 from ntad.flows import FlowExtractor
@@ -32,12 +27,22 @@ Conversation = tuple[tuple[str, int], tuple[str, int], int]
 Totals = dict[Conversation, list[int]]  # packets, IP bytes
 
 _FIELDS = (
-    "frame.protocols", "ip.src", "ip.dst", "ipv6.src", "ipv6.dst", "ip.proto", "ip.id",
-    "ip.flags.mf", "ip.frag_offset", "ip.len", "ipv6.plen", "tcp.stream",
+    "frame.protocols", "ip.src", "ip.dst", "ip.proto", "ip.len", "ip.id", "ip.flags.mf",
+    "ip.frag_offset", "ipv6.src", "ipv6.dst", "ipv6.plen", "ipv6.fraghdr.ident",
+    "ipv6.fraghdr.more", "ipv6.fraghdr.offset", "tcp.stream",
     "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "sctp.srcport", "sctp.dstport",
 )  # fmt: skip
 _TRANSPORTS = {"tcp": TCP, "udp": UDP, "sctp": SCTP, "icmp": ICMP, "icmpv6": ICMPV6}
+_SET = ("1", "True")  # how tshark prints a set flag, depending on its version
 _EXAMPLES = 10
+
+
+class TsharkView(NamedTuple):
+    totals: Totals
+    left_out: Counter[str]  # packets not put in a conversation, by reason
+    fragmented_datagrams: int
+    later_fragments: int  # joined to the conversation of their first fragment
+    tcp_streams: int
 
 
 @lru_cache(maxsize=65536)
@@ -50,23 +55,29 @@ def _conversation(src: str, sport: int, dst: str, dport: int, proto: int) -> Con
     return first, second, proto
 
 
-def tshark_view(capture: Path, tshark: str) -> tuple[Totals, Counter[str], int]:
-    """Conversations as tshark sees them, what was left out and why, and its TCP streams."""
+def tshark_view(capture: Path, tshark: str) -> TsharkView:
+    """Conversations as tshark sees them."""
     command = [
         tshark, "-n", "-r", str(capture), "-T", "fields", "-E", "occurrence=f",
         # Without reassembly a fragment keeps its own IP length and only the first has ports.
-        "-o", "ip.defragment:FALSE",
+        "-o", "ip.defragment:FALSE", "-o", "ipv6.defragment:FALSE",
     ]  # fmt: skip
     for field in _FIELDS:
         command += ["-e", field]
     totals: Totals = {}
     left_out: Counter[str] = Counter()
     streams: set[str] = set()
-    # Fragmented IPv4 datagrams in progress: later fragments carry no ports, so they are
-    # added to the conversation of the first fragment with the same addresses and ID.
+    # Later fragments carry no ports. They are added to the conversation of the first
+    # fragment with the same addresses, protocol and identification, which is also ntad's
+    # rule, so this script cannot show that rule to be wrong. Entries are never removed.
     fragmented: dict[tuple[str, str, str, str], list[int]] = {}
-    # The capture path is the user's own argument and tshark is run without a shell.
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:  # noqa: S603
+    later_fragments = 0
+    try:
+        # The capture path is the user's own argument and tshark is run without a shell.
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)  # noqa: S603
+    except FileNotFoundError:
+        raise SystemExit(f"tshark not found: {tshark}") from None
+    with process:
         assert process.stdout is not None
         for line in process.stdout:
             row = dict(zip(_FIELDS, line.rstrip("\n").split("\t"), strict=True))
@@ -75,11 +86,19 @@ def tshark_view(capture: Path, tshark: str) -> tuple[Totals, Counter[str], int]:
             if version is None:
                 left_out["not IP"] += 1
                 continue
-            datagram = (row["ip.src"], row["ip.dst"], row["ip.proto"], row["ip.id"])
-            if row["ip.frag_offset"] not in ("", "0"):
+            if version == "ip":
+                src, dst, size = row["ip.src"], row["ip.dst"], int(row["ip.len"])
+                datagram = (src, dst, row["ip.proto"], row["ip.id"])
+                more, offset = row["ip.flags.mf"], row["ip.frag_offset"]
+            else:
+                src, dst, size = row["ipv6.src"], row["ipv6.dst"], 40 + int(row["ipv6.plen"])
+                datagram = (src, dst, "", row["ipv6.fraghdr.ident"])
+                more, offset = row["ipv6.fraghdr.more"], row["ipv6.fraghdr.offset"]
+            if offset not in ("", "0"):
                 if datagram in fragmented:
                     fragmented[datagram][0] += 1
-                    fragmented[datagram][1] += int(row["ip.len"])
+                    fragmented[datagram][1] += size
+                    later_fragments += 1
                 else:
                     left_out["later fragment without its first"] += 1
                 continue
@@ -96,21 +115,21 @@ def tshark_view(capture: Path, tshark: str) -> tuple[Totals, Counter[str], int]:
                 continue
             sport = dport = 0
             if proto in (TCP, UDP, SCTP):
-                sport, dport = int(row[f"{transport}.srcport"]), int(row[f"{transport}.dstport"])
-            if version == "ip":
-                src, dst, size = row["ip.src"], row["ip.dst"], int(row["ip.len"])
-            else:
-                src, dst, size = row["ipv6.src"], row["ipv6.dst"], 40 + int(row["ipv6.plen"])
+                ports = row[f"{transport}.srcport"], row[f"{transport}.dstport"]
+                if "" in ports:
+                    left_out["transport header not decoded"] += 1
+                    continue
+                sport, dport = int(ports[0]), int(ports[1])
             entry = totals.setdefault(_conversation(src, sport, dst, dport, proto), [0, 0])
             entry[0] += 1
             entry[1] += size
-            if row["ip.flags.mf"] in ("1", "True"):
+            if more in _SET:
                 fragmented[datagram] = entry
             if proto == TCP:
                 streams.add(row["tcp.stream"])
     if process.returncode:
         raise SystemExit(f"tshark exited with status {process.returncode}")
-    return totals, left_out, len(streams)
+    return TsharkView(totals, left_out, len(fragmented), later_fragments, len(streams))
 
 
 def ntad_view(capture: Path) -> tuple[Totals, dict[str, int], int]:
@@ -129,7 +148,8 @@ def ntad_view(capture: Path) -> tuple[Totals, dict[str, int], int]:
 
 
 def compare(capture: Path, tshark: str) -> dict[str, object]:
-    theirs, left_out, tcp_streams = tshark_view(capture, tshark)
+    view = tshark_view(capture, tshark)
+    theirs = view.totals
     ours, skipped, tcp_flows = ntad_view(capture)
     both = theirs.keys() & ours.keys()
     differing = sorted(key for key in both if theirs[key] != ours[key])
@@ -144,8 +164,10 @@ def compare(capture: Path, tshark: str) -> dict[str, object]:
             "conversations": len(theirs),
             "packets": sum(packets for packets, _ in theirs.values()),
             "ip_bytes": sum(size for _, size in theirs.values()),
-            "tcp_streams": tcp_streams,
-            "left_out": dict(sorted(left_out.items())),
+            "tcp_streams": view.tcp_streams,
+            "fragmented_datagrams": view.fragmented_datagrams,
+            "later_fragments": view.later_fragments,
+            "left_out": dict(sorted(view.left_out.items())),
         },
         "ntad": {
             "conversations": len(ours),
