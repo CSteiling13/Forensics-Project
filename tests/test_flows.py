@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import csv
 import io
 import random
 import struct
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 import dpkt
@@ -357,7 +359,8 @@ def test_out_of_order_timestamps_are_counted_and_do_not_go_negative(tmp_path: Pa
     assert stats.out_of_order == 1
     assert flow.ts_start_ns == T0_NS + 10**9
     assert flow.ts_end_ns == T0_NS + 3 * 10**9
-    assert (flow.iat_min_ns, flow.iat_max_ns) == (0, 10**9)
+    # Only the in-order gap from 2 s to 3 s is measured.
+    assert (flow.iat_count, flow.iat_min_ns, flow.iat_max_ns) == (1, 10**9, 10**9)
 
 
 def test_nanosecond_capture_keeps_exact_timestamps(tmp_path: Path) -> None:
@@ -552,14 +555,15 @@ def test_periodic_expiry_does_not_change_the_result(
 ) -> None:
     records, _ = _random_capture(seed=4)
     records += tcp_session(start=400.0) + tcp_session(start=900.0)
+    records.sort(key=lambda record: record[0])
     path = capture(tmp_path, records)
     reference, _ = extract(path)
     monkeypatch.setattr(ntad.flows, "_SWEEP_INTERVAL_NS", interval_ns)
     assert extract(path)[0] == reference
 
 
-def test_csv_is_sorted_complete_and_reproducible(tmp_path: Path) -> None:
-    path = capture(tmp_path, [*tcp_session(start=3.0), (0, udp(CLIENT, 1, SERVER, 2))])
+def test_csv_is_complete_and_reproducible(tmp_path: Path) -> None:
+    path = capture(tmp_path, [(0, udp(CLIENT, 1, SERVER, 2)), *tcp_session(start=3.0)])
 
     def render() -> str:
         extractor = FlowExtractor(register_evidence(path))
@@ -571,12 +575,28 @@ def test_csv_is_sorted_complete_and_reproducible(tmp_path: Path) -> None:
     assert render() == text
     lines = text.splitlines()
     assert lines[0].split(",") == list(FLOW_COLUMNS)
-    rows = [dict(zip(FLOW_COLUMNS, line.split(","), strict=True)) for line in lines[1:]]
-    assert [row["proto"] for row in rows] == ["17", "6"]
-    assert rows[1]["fwd_packets"] == "5"
-    assert rows[1]["bwd_payload_bytes"] == "300"
-    assert rows[1]["end_reason"] == "fin"
-    assert rows[1]["evidence_sha256"] == sha256_file(path)
+    rows = {row["proto"]: row for row in csv.DictReader(io.StringIO(text))}
+    assert rows["6"]["fwd_packets"] == "5"
+    assert rows["6"]["bwd_payload_bytes"] == "300"
+    assert rows["6"]["end_reason"] == "fin"
+    assert rows["6"]["iat_count"] == "8"
+    assert rows["17"]["evidence_sha256"] == sha256_file(path)
+
+
+def test_csv_rows_are_written_as_flows_arrive() -> None:
+    written: list[int] = []
+
+    class Recorder(io.StringIO):
+        def write(self, text: str) -> int:
+            written.append(len(text))
+            return super().write(text)
+
+    def flows() -> Iterator[Flow]:
+        extractor_done_rows = len(written)
+        assert extractor_done_rows == 1  # only the header so far
+        yield from ()
+
+    assert write_flows_csv(flows(), Recorder()) == 0
 
 
 @pytest.mark.parametrize("name", ["tcp_idle_s", "udp_idle_s", "other_idle_s", "active_s"])
@@ -647,3 +667,133 @@ def test_late_packet_inside_the_flow_does_not_move_its_start_or_end(tmp_path: Pa
     (flow,), stats = extract(capture(tmp_path, records))
     assert stats.out_of_order == 1
     assert (flow.ts_start_ns, flow.ts_end_ns) == (T0_NS, T0_NS + 2 * 10**9)
+
+
+def test_gap_statistics_add_up_to_the_duration_for_ordered_flows(tmp_path: Path) -> None:
+    (flow,), _ = extract(capture(tmp_path, tcp_session()))
+    assert (flow.iat_count, flow.iat_sum_ns) == (flow.packets - 1, flow.duration_ns)
+
+
+def test_reconnects_within_one_clock_tick_get_distinct_flow_ids(tmp_path: Path) -> None:
+    attempt = [tcp(CLIENT, 40000, SERVER, 23, SYN), tcp(SERVER, 23, CLIENT, 40000, RST | ACK)]
+    flows, _ = extract(capture(tmp_path, [(0, frame) for frame in attempt * 3]))
+    assert [f.packets for f in flows] == [2, 2, 2]
+    assert len({f.ts_start_ns for f in flows}) == 1
+    assert len({f.flow_id for f in flows}) == 3
+
+
+def test_capture_that_is_not_in_time_order_is_refused(tmp_path: Path) -> None:
+    records = [(seconds(7200), udp(CLIENT, 1, SERVER, 2)), (0, udp(CLIENT, 1, SERVER, 2))]
+    with pytest.raises(FlowError, match=r"not in time order.*7200\.000 s older.*reordercap"):
+        extract(capture(tmp_path, records))
+
+
+@pytest.mark.parametrize(("behind_s", "accepted"), [(1.0, True), (1.000001, False)])
+def test_disorder_tolerance_boundary(tmp_path: Path, behind_s: float, accepted: bool) -> None:
+    records = [
+        (seconds(10), udp(CLIENT, 1, SERVER, 2)),
+        (seconds(10 - behind_s), udp(CLIENT, 3, SERVER, 4)),
+    ]
+    path = capture(tmp_path, records)
+    if accepted:
+        assert len(extract(path)[0]) == 2
+    else:
+        with pytest.raises(FlowError, match="not in time order"):
+            extract(path)
+    assert len(extract(path, FlowConfig(max_disorder_s=5))[0]) == 2
+
+
+@pytest.mark.parametrize("interval_ns", [1, 10**18])
+def test_expiry_of_slightly_disordered_traffic_does_not_depend_on_the_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interval_ns: int
+) -> None:
+    # Flow A idles out because flow B has moved time on, then A's late packet arrives.
+    records = [
+        (0, udp(CLIENT, 1, SERVER, 2)),
+        (seconds(60.5), udp(CLIENT, 3, SERVER, 4)),
+        (seconds(59.9), udp(CLIENT, 1, SERVER, 2)),
+        (seconds(130), udp(CLIENT, 3, SERVER, 4)),
+    ]
+    path = capture(tmp_path, records)
+    reference = [(f.key.src_port, f.packets, f.end_reason) for f in extract(path)[0]]
+    monkeypatch.setattr(ntad.flows, "_SWEEP_INTERVAL_NS", interval_ns)
+    assert [(f.key.src_port, f.packets, f.end_reason) for f in extract(path)[0]] == reference
+
+
+def test_fin_seen_before_an_active_timeout_split_still_closes_the_flow(tmp_path: Path) -> None:
+    records = [(seconds(100 * i), tcp(CLIENT, 40000, SERVER, 443, ACK)) for i in range(18)]
+    records.append((seconds(1799), tcp(CLIENT, 40000, SERVER, 443, FIN | ACK)))
+    records.append((seconds(1801), tcp(SERVER, 443, CLIENT, 40000, FIN | ACK)))
+    flows, _ = extract(capture(tmp_path, records))
+    assert [(f.packets, f.end_reason) for f in flows] == [(19, "active"), (1, "fin")]
+
+
+def _fragments(payload_len: int, ident: int = 77) -> list[bytes]:
+    """A UDP datagram split into 3 IPv4 fragments of at most 1480 payload bytes."""
+    datagram = dpkt.udp.UDP(sport=5000, dport=6000, data=b"f" * payload_len)
+    datagram.ulen = 8 + payload_len
+    data = bytes(datagram)
+    frames = []
+    for start in range(0, len(data), 1480):
+        piece = dpkt.ip.IP(src=bytes([10, 0, 0, 5]), dst=bytes([192, 0, 2, 80]), p=17, id=ident)
+        piece.data = data[start : start + 1480]
+        piece.offset = start
+        piece.mf = int(start + 1480 < len(data))
+        frames.append(ethernet(bytes(piece)))
+    return frames
+
+
+def test_all_fragments_of_a_datagram_are_counted_in_its_flow(tmp_path: Path) -> None:
+    frames = _fragments(3040)
+    assert len(frames) == 3
+    (flow,), stats = extract(capture(tmp_path, [(i, f) for i, f in enumerate(frames)]))
+    assert (flow.key.src_port, flow.key.dst_port, flow.key.proto) == (5000, 6000, 17)
+    # 3048 bytes of UDP in three IP packets, each with its own 20-byte header.
+    assert (flow.fwd.packets, flow.fwd.bytes, flow.fwd.payload_bytes) == (3, 3048 + 60, 3040)
+    assert not stats.skipped
+
+
+def test_fragments_without_their_first_fragment_are_skipped(tmp_path: Path) -> None:
+    frames = _fragments(3040)
+    records = [(0, frames[1]), (1, frames[2]), (2, frames[0])]
+    (flow,), stats = extract(capture(tmp_path, records))
+    assert flow.fwd.packets == 1
+    assert stats.skipped == {"fragment": 2}
+
+
+def test_fragment_trains_do_not_leak_into_each_other(tmp_path: Path) -> None:
+    first, second = _fragments(3040, ident=1), _fragments(3040, ident=2)
+    records = [(i, f) for i, f in enumerate([*first, second[1]])]
+    (flow,), stats = extract(capture(tmp_path, records))
+    assert flow.fwd.packets == 3
+    assert stats.skipped == {"fragment": 1}
+    # The last fragment of a train forgets it, so a stray duplicate is not counted.
+    (flow,), stats = extract(capture(tmp_path, [(i, f) for i, f in enumerate([*first, first[2]])]))
+    assert (flow.fwd.packets, stats.skipped) == (3, {"fragment": 1})
+
+
+def test_ipv6_fragments_are_counted_in_their_flow(tmp_path: Path) -> None:
+    a, b = "2001:db8::1", "2001:db8::2"
+    datagram = dpkt.udp.UDP(sport=5000, dport=6000, data=b"f" * 24)
+    datagram.ulen = 32 + 16
+    first = ip_packet(a, b, 44, struct.pack(">BBHI", 17, 0, 1, 9) + bytes(datagram))
+    last = ip_packet(a, b, 44, struct.pack(">BBHI", 17, 0, 4 << 3, 9) + b"f" * 16)
+    stray = ip_packet(a, b, 44, struct.pack(">BBHI", 17, 0, 4 << 3, 10) + b"f" * 16)
+    records = [(0, ethernet(first)), (1, ethernet(last)), (2, ethernet(stray))]
+    (flow,), stats = extract(capture(tmp_path, records))
+    assert (flow.key.src_port, flow.fwd.packets) == (5000, 2)
+    assert flow.fwd.bytes == (40 + 8 + 32) + (40 + 8 + 16)
+    assert flow.fwd.payload_bytes == 24 + 16
+    assert stats.skipped == {"fragment": 1}
+
+
+def test_many_unfinished_fragment_trains_are_bounded(tmp_path: Path) -> None:
+    def first_fragment(ident: int) -> bytes:
+        return _fragments(3040, ident=ident)[0]
+
+    records = [(i, first_fragment(i)) for i in range(ntad.capture._MAX_FRAGMENT_TRAINS + 5)]
+    records.append((len(records), _fragments(3040, ident=0)[1]))  # its train was forgotten
+    records.append((len(records), _fragments(3040, ident=4100)[1]))  # this one is remembered
+    (flow,), stats = extract(capture(tmp_path, records))
+    assert flow.fwd.packets == len(records) - 1
+    assert stats.skipped == {"fragment": 1}

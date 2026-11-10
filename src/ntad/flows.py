@@ -2,7 +2,8 @@
 
 A flow is the set of packets sharing a 5-tuple in either direction. It ends on an idle
 timeout, on an active timeout, or for TCP shortly after the connection closes. Only
-counters are kept per flow, so memory grows with concurrent flows, not with packets.
+counters are kept per flow and finished flows are handed on at once, so memory grows
+with concurrent flows, not with packets or with the length of the capture.
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ class FlowConfig:
     active_s: float = 1800.0
     # How long a closed TCP connection still collects stray packets.
     tcp_close_linger_s: float = 5.0
+    # How far behind the latest timestamp a packet may be. Flow assembly assumes time
+    # order, so anything worse is refused instead of guessed at.
+    max_disorder_s: float = 1.0
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -111,12 +115,16 @@ class _OpenFlow:
         "closed_at",
         "dport",
         "dst",
+        "fins",
         "fwd",
+        "iat_count",
         "iat_max",
         "iat_min",
         "iat_sq_sum",
+        "iat_sum",
         "packets",
         "proto",
+        "repeat",
         "sport",
         "src",
         "ts_last",
@@ -129,9 +137,11 @@ class _OpenFlow:
         self.fwd = _Direction()
         self.bwd = _Direction()
         self.packets = 0
-        self.iat_min = self.iat_max = self.iat_sq_sum = 0
+        self.iat_count = self.iat_sum = self.iat_min = self.iat_max = self.iat_sq_sum = 0
+        self.fins = 0  # bit 0: initiator sent FIN, bit 1: responder did
         self.closed: str | None = None  # "fin" or "rst" once the connection is over
         self.closed_at = 0
+        self.repeat = 0  # earlier flows with the same key and start time
 
 
 class FlowExtractor:
@@ -148,6 +158,7 @@ class FlowExtractor:
         self._other_idle = int(config.other_idle_s * 10**9)
         self._active = int(config.active_s * 10**9)
         self._linger = int(config.tcp_close_linger_s * 10**9)
+        self._max_disorder = int(config.max_disorder_s * 10**9)
 
     def flows(self, path: Path) -> Iterator[Flow]:
         """Yield flows as they end. The order follows the capture, not start time."""
@@ -176,65 +187,83 @@ class FlowExtractor:
 
     def _add(self, packet: Packet) -> Flow | None:
         ts, src, sport, dst, dport, proto, ip_len, payload_len, flags = packet
-        if ts > self._now:
-            self._now = ts
+        now = self._now
+        if ts > now:
+            now = self._now = ts
+        elif now - ts > self._max_disorder:
+            raise FlowError(
+                f"capture is not in time order: a packet is {(now - ts) / 10**9:.3f} s older "
+                "than one before it. Sort a copy first, for example with reordercap."
+            )
         if (src, sport) <= (dst, dport):
             key = (src, sport, dst, dport, proto)
         else:
             key = (dst, dport, src, sport, proto)
 
-        ended = None
+        # Expiry is judged against the latest time seen, exactly as the periodic sweep
+        # does, so the result cannot depend on when the sweep happens to run.
+        ended = previous = None
         flow = self._table.get(key)
         if flow is not None:
             reason = None
             if flow.closed is not None:
                 # A fresh SYN means the port pair is being reused for a new connection.
-                if flags & _SYN_ACK == _SYN or ts - flow.closed_at > self._linger:
+                if flags & _SYN_ACK == _SYN or now - flow.closed_at > self._linger:
                     reason = flow.closed
-            elif ts - flow.ts_last > self._idle(proto):
+            elif now - flow.ts_last > self._idle(proto):
                 reason = "idle"
             elif ts - flow.ts_start > self._active:
                 reason = "active"
             if reason is not None:
                 ended = self._finish(key, flow, reason)
+                previous, flow = flow, None
                 if reason == "active":
-                    # The next record of the same conversation keeps its direction.
-                    flow = _OpenFlow(flow.src, flow.sport, flow.dst, flow.dport, proto, ts)
-                    self._table[key] = flow
-                else:
-                    flow = None
+                    # The next record of the same conversation keeps its direction and
+                    # remembers a FIN already seen.
+                    flow = _OpenFlow(
+                        previous.src, previous.sport, previous.dst, previous.dport, proto, ts
+                    )
+                    flow.fins = previous.fins
         if flow is None:
             # A capture that starts mid-handshake shows the SYN-ACK first: its sender is the server.
             if flags & _SYN_ACK == _SYN_ACK:
                 flow = _OpenFlow(dst, dport, src, sport, proto, ts)
             else:
                 flow = _OpenFlow(src, sport, dst, dport, proto, ts)
+        if flow.packets == 0:
+            if previous is not None and previous.ts_start == ts and previous.src == flow.src:
+                flow.repeat = previous.repeat + 1
             self._table[key] = flow
 
         if flow.packets:
             gap = ts - flow.ts_last
             if gap < 0:
+                # Counted, but left out of the gap statistics: its true gap is unknown.
                 self.stats.out_of_order += 1
-                gap = 0
                 if ts < flow.ts_start:
                     flow.ts_start = ts
             else:
                 flow.ts_last = ts
-            if flow.packets == 1 or gap < flow.iat_min:
-                flow.iat_min = gap
-            if gap > flow.iat_max:
-                flow.iat_max = gap
-            flow.iat_sq_sum += gap * gap
+                if flow.iat_count == 0 or gap < flow.iat_min:
+                    flow.iat_min = gap
+                if gap > flow.iat_max:
+                    flow.iat_max = gap
+                flow.iat_count += 1
+                flow.iat_sum += gap
+                flow.iat_sq_sum += gap * gap
         flow.packets += 1
-        if src == flow.src and sport == flow.sport:
+        forward = src == flow.src and sport == flow.sport
+        if forward:
             flow.fwd.add(ip_len, payload_len, flags)
         else:
             flow.bwd.add(ip_len, payload_len, flags)
         if flags & (_FIN | _RST) and flow.closed is None:
+            if flags & _FIN:
+                flow.fins |= 1 if forward else 2
             if flags & _RST:
-                flow.closed, flow.closed_at = "rst", ts
-            elif flow.fwd.fin and flow.bwd.fin:
-                flow.closed, flow.closed_at = "fin", ts
+                flow.closed, flow.closed_at = "rst", now
+            elif flow.fins == 3:
+                flow.closed, flow.closed_at = "fin", now
         self.stats.flow_packets += 1
         return ended
 
@@ -260,13 +289,15 @@ class FlowExtractor:
             proto=flow.proto,
         )
         return Flow(
-            flow_id=flow_id(flow_key, flow.ts_start, self.evidence.sha256),
+            flow_id=flow_id(flow_key, flow.ts_start, self.evidence.sha256, flow.repeat),
             evidence_sha256=self.evidence.sha256,
             key=flow_key,
             ts_start_ns=flow.ts_start,
             ts_end_ns=flow.ts_last,
             fwd=flow.fwd.freeze(),
             bwd=flow.bwd.freeze(),
+            iat_count=flow.iat_count,
+            iat_sum_ns=flow.iat_sum,
             iat_min_ns=flow.iat_min,
             iat_max_ns=flow.iat_max,
             iat_sq_sum_ns2=flow.iat_sq_sum,
@@ -288,6 +319,8 @@ FLOW_COLUMNS = (
     "end_reason",
     *(f"fwd_{name}" for name in _DIRECTION_FIELDS),
     *(f"bwd_{name}" for name in _DIRECTION_FIELDS),
+    "iat_count",
+    "iat_sum_ns",
     "iat_min_ns",
     "iat_max_ns",
     "iat_sq_sum_ns2",
@@ -295,11 +328,15 @@ FLOW_COLUMNS = (
 
 
 def write_flows_csv(flows: Iterable[Flow], out: TextIO) -> int:
-    """Write flows sorted by start time, then ID, so the same input gives the same file."""
+    """Write one row per flow as it arrives and return the count.
+
+    Rows are in the order flows end, which is fixed for a given capture and configuration,
+    so the same input gives the same file without holding every flow in memory to sort.
+    """
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(FLOW_COLUMNS)
-    ordered = sorted(flows, key=lambda f: (f.ts_start_ns, f.flow_id))
-    for flow in ordered:
+    count = 0
+    for flow in flows:
         k = flow.key
         writer.writerow(
             [
@@ -315,9 +352,12 @@ def write_flows_csv(flows: Iterable[Flow], out: TextIO) -> int:
                 flow.end_reason,
                 *(getattr(flow.fwd, name) for name in _DIRECTION_FIELDS),
                 *(getattr(flow.bwd, name) for name in _DIRECTION_FIELDS),
+                flow.iat_count,
+                flow.iat_sum_ns,
                 flow.iat_min_ns,
                 flow.iat_max_ns,
                 flow.iat_sq_sum_ns2,
             ]
         )
-    return len(ordered)
+        count += 1
+    return count

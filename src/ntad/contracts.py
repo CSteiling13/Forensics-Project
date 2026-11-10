@@ -65,15 +65,18 @@ class FlowKey:
             raise ContractError(f"proto must be between 0 and 255, got {self.proto}")
 
 
-def flow_id(key: FlowKey, ts_start_ns: int, evidence_sha256: str) -> str:
+def flow_id(key: FlowKey, ts_start_ns: int, evidence_sha256: str, repeat: int = 0) -> str:
     """Stable 32-hex-character ID for a flow.
 
     The same capture, key and start time (nanoseconds since the epoch) always give the
-    same ID, so an alert can be traced to its flow across runs.
+    same ID, so an alert can be traced to its flow across runs. `repeat` numbers flows
+    that share all three, as when a port pair is reused within one clock tick.
     """
     _require_sha256(evidence_sha256, "evidence_sha256")
     if ts_start_ns < 0:
         raise ContractError(f"ts_start_ns must not be negative, got {ts_start_ns}")
+    if repeat < 0:
+        raise ContractError(f"repeat must not be negative, got {repeat}")
     fields = (
         f"v{SCHEMA_VERSION}",
         evidence_sha256,
@@ -83,6 +86,7 @@ def flow_id(key: FlowKey, ts_start_ns: int, evidence_sha256: str) -> str:
         key.dst_port,
         key.proto,
         ts_start_ns,
+        *((repeat,) if repeat else ()),
     )
     return hashlib.sha256("|".join(map(str, fields)).encode("ascii")).hexdigest()[:32]
 
@@ -120,7 +124,10 @@ class Flow:
     ts_end_ns: int
     fwd: DirectionStats
     bwd: DirectionStats
-    # Gaps between consecutive packets of the flow, either direction.
+    # Gaps between consecutive packets of the flow, either direction. A packet
+    # timestamped before its predecessor contributes no gap.
+    iat_count: int
+    iat_sum_ns: int
     iat_min_ns: int
     iat_max_ns: int
     iat_sq_sum_ns2: int

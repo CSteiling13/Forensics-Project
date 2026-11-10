@@ -30,7 +30,10 @@ from pcap_fixture import (
 )
 
 T0_NS = T0 * 1000
-decode_ethernet = capture._DECODERS[1]
+
+
+def decode_ethernet(ts_ns: int, frame: bytes) -> Packet | str:
+    return capture._DECODERS[1](ts_ns, frame, {})
 
 
 def read(data: bytes) -> tuple[list[Packet], CaptureReader]:
@@ -347,12 +350,12 @@ def test_pcapng_unknown_blocks_and_options_are_ignored() -> None:
 
 @pytest.mark.parametrize(("link_type", "frame"), [(113, b"\x00" * 15), (276, b"\x00" * 19)])
 def test_short_cooked_frames_are_malformed(link_type: int, frame: bytes) -> None:
-    assert capture._DECODERS[link_type](0, frame) == "malformed"
+    assert capture._DECODERS[link_type](0, frame, {}) == "malformed"
 
 
 def test_cooked_frame_carrying_arp_is_non_ip() -> None:
-    assert capture._DECODERS[113](0, b"\x00" * 14 + b"\x08\x06" + b"\x00" * 28) == "non_ip"
-    assert capture._DECODERS[276](0, b"\x08\x06" + b"\x00" * 46) == "non_ip"
+    assert capture._DECODERS[113](0, b"\x00" * 14 + b"\x08\x06" + b"\x00" * 28, {}) == "non_ip"
+    assert capture._DECODERS[276](0, b"\x08\x06" + b"\x00" * 46, {}) == "non_ip"
 
 
 def test_pcapng_counts_undecodable_packets_by_reason() -> None:
@@ -361,3 +364,153 @@ def test_pcapng_counts_undecodable_packets_by_reason() -> None:
     packets, reader = read(data)
     assert packets == []
     assert (reader.packets, reader.skipped) == (1, {"non_ip": 1})
+
+
+def test_mpls_and_pppoe_carrying_ip_are_decoded() -> None:
+    packet = ip_packet(CLIENT, SERVER, 17, bytes(dpkt.udp.UDP(sport=1, dport=2)))
+    two_labels = struct.pack(">II", 100 << 12 | 64, 200 << 12 | 0x100 | 64)
+    mpls = b"\x02" * 12 + struct.pack(">H", 0x8847) + two_labels + packet
+    pppoe = b"\x02" * 12 + struct.pack(">HBBHHH", 0x8864, 0x11, 0, 1, len(packet) + 2, 0x0021)
+    for frame in (mpls, pppoe + packet):
+        decoded = decode_ethernet(0, frame)
+        assert isinstance(decoded, tuple)
+        assert decoded[2:6] == (1, bytes([192, 0, 2, 80]), 2, 17)
+
+
+def test_mpls_and_pppoe_edge_cases() -> None:
+    head = b"\x02" * 12
+    assert decode_ethernet(0, head + struct.pack(">HI", 0x8847, 100 << 12)) == "malformed"
+    pseudowire = head + struct.pack(">HI", 0x8847, 0x100) + b"\x00" * 30
+    assert decode_ethernet(0, pseudowire) == "non_ip"
+    assert decode_ethernet(0, head + struct.pack(">H", 0x8864) + b"\x00" * 7) == "malformed"
+    lcp = head + struct.pack(">HBBHHH", 0x8864, 0x11, 0, 1, 2, 0xC021)
+    assert decode_ethernet(0, lcp) == "non_ip"
+    v6 = ip_packet("2001:db8::1", "2001:db8::2", 17, bytes(dpkt.udp.UDP(sport=1, dport=2)))
+    over_pppoe = head + struct.pack(">HBBHHH", 0x8864, 0x11, 0, 1, len(v6) + 2, 0x0057) + v6
+    decoded = decode_ethernet(0, over_pppoe)
+    assert isinstance(decoded, tuple)
+    assert decoded[5] == 17
+
+
+def test_vlan_tag_inside_a_cooked_capture() -> None:
+    packet = ip_packet(CLIENT, SERVER, 17, bytes(dpkt.udp.UDP(sport=1, dport=2)))
+    cooked = struct.pack(">HHH8sH", 0, 1, 6, b"\x02" * 8, 0x8100) + struct.pack(">HH", 30, 0x0800)
+    decoded = capture._DECODERS[113](0, cooked + packet, {})
+    assert isinstance(decoded, tuple)
+    assert decoded[4] == 2
+
+
+@pytest.mark.parametrize("length", [12, 16, 20, 24])
+@pytest.mark.parametrize("block_type", [6, 2])
+def test_pcapng_packet_block_too_short_for_its_header_is_corrupt(
+    length: int, block_type: int
+) -> None:
+    short = struct.pack("<II", block_type, length) + b"\x00" * (length - 12)
+    short += struct.pack("<I", length)
+    good = pcapng_packet("<", 0, T0, udp(CLIENT, 1, SERVER, 2))
+    packets, reader = read(pcapng_section() + pcapng_interface() + short + good)
+    assert len(packets) == 1
+    assert reader.skipped == {"corrupt_record": 1}
+
+
+@pytest.mark.parametrize("length", [12, 16])
+def test_pcapng_interface_block_too_short_stops_reading(length: int) -> None:
+    short = struct.pack("<II", 1, length) + b"\x00" * (length - 12) + struct.pack("<I", length)
+    good = pcapng_packet("<", 0, T0, udp(CLIENT, 1, SERVER, 2))
+    packets, reader = read(pcapng_section() + short + good)
+    assert packets == []
+    assert (reader.link_types, reader.skipped) == ([], {"corrupt_record": 1})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        struct.pack("<HH", 9, 1),  # if_tsresol announced, value missing
+        struct.pack("<HH", 14, 8) + b"\x00" * 3,  # if_tsoffset cut short
+        struct.pack("<HH", 9, 4) + b"\x06\x00\x00\x00",  # if_tsresol with the wrong size
+    ],
+)
+def test_pcapng_damaged_interface_options_fall_back_to_microseconds(options: bytes) -> None:
+    body = struct.pack("<HHI", 1, 0, 65535) + options
+    body += b"\x00" * (-len(body) % 4)
+    length = struct.pack("<I", 12 + len(body))
+    interface = struct.pack("<I", 1) + length + body + length
+    data = pcapng_section() + interface + pcapng_packet("<", 0, T0, udp(CLIENT, 1, SERVER, 2))
+    (packet,), _ = read(data)
+    assert packet[0] == T0_NS
+
+
+def test_pcapng_timestamp_before_the_epoch_is_corrupt() -> None:
+    data = (
+        pcapng_section()
+        + pcapng_interface(tsoffset_s=-10)
+        + pcapng_packet("<", 0, 5, udp(CLIENT, 1, SERVER, 2))
+    )
+    packets, reader = read(data)
+    assert packets == []
+    assert reader.skipped == {"corrupt_record": 1}
+
+
+def test_pcapng_with_only_unsupported_interfaces_is_an_error() -> None:
+    data = (
+        pcapng_section() + pcapng_interface(link_type=105) + pcapng_packet("<", 0, T0, b"\x00" * 30)
+    )
+    with pytest.raises(CaptureError, match=r"unsupported link types \[105\]"):
+        read(data)
+
+
+def _sample_files(tmp_path: Path) -> list[bytes]:
+    frames = [tcp(CLIENT, 40000, SERVER, 443, SYN), udp(CLIENT, 1, SERVER, 2, b"u" * 20)]
+    pcap = write_pcap(tmp_path / "s.pcap", [(i, f) for i, f in enumerate(frames * 3)]).read_bytes()
+    pcapng = pcapng_section() + pcapng_interface(tsresol=9, tsoffset_s=1)
+    pcapng += b"".join(pcapng_packet("<", 0, T0_NS + i, f) for i, f in enumerate(frames * 3))
+    pcapng += pcapng_old_packet("<", 0, T0_NS, frames[0]) + pcapng_simple_packet("<", frames[1])
+    return [pcap, pcapng]
+
+
+def test_damaged_capture_files_never_raise_anything_but_capture_error(tmp_path: Path) -> None:
+    rng = random.Random(13)
+    reasons = {
+        "non_ip",
+        "fragment",
+        "malformed",
+        "truncated_file",
+        "corrupt_record",
+        "no_timestamp",
+        "unsupported_link_type",
+    }
+    for original in _sample_files(tmp_path):
+        for _ in range(4000):
+            data = bytearray(original)
+            if rng.random() < 0.3:
+                del data[rng.randrange(len(data)) :]
+            for _ in range(rng.randrange(0, 4)):
+                if data:
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+            try:
+                packets, reader = read(bytes(data))
+            except CaptureError:
+                continue
+            assert set(reader.skipped) <= reasons
+            assert all(p[0] >= 0 and p[6] >= 0 and p[7] >= 0 for p in packets)
+
+
+def test_later_fragment_claiming_less_than_its_header_is_malformed() -> None:
+    fragments: capture._Fragments = {
+        (bytes([10, 0, 0, 5]), bytes([192, 0, 2, 80]), 17 << 16 | 7): (1, 2, 17)
+    }
+    packet = bytearray(ip_packet(CLIENT, SERVER, 17, b"f" * 8))
+    packet[2:4] = struct.pack(">H", 12)  # total length shorter than the IP header
+    packet[4:8] = struct.pack(">HH", 7, 185)  # id 7, fragment offset 185
+    assert capture._DECODERS[1](0, ethernet(bytes(packet)), fragments) == "malformed"
+
+
+def test_ipv6_atomic_fragment_is_an_ordinary_packet() -> None:
+    datagram = dpkt.udp.UDP(sport=1, dport=2)
+    header = struct.pack(">BBHI", 17, 0, 0, 9)  # offset 0, no more fragments
+    packet = ip_packet("2001:db8::1", "2001:db8::2", 44, header + bytes(datagram))
+    fragments: capture._Fragments = {}
+    decoded = capture._DECODERS[1](0, ethernet(packet), fragments)
+    assert isinstance(decoded, tuple)
+    assert decoded[5] == 17
+    assert not fragments

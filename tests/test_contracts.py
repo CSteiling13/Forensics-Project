@@ -146,6 +146,8 @@ def _flow(**overrides: object) -> Flow:
         "ts_end_ns": 25,
         "fwd": DirectionStats(packets=2),
         "bwd": DirectionStats(packets=1),
+        "iat_count": 2,
+        "iat_sum_ns": 15,
         "iat_min_ns": 5,
         "iat_max_ns": 10,
         "iat_sq_sum_ns2": 125,
@@ -172,3 +174,11 @@ def test_flow_duration_and_packet_total() -> None:
 def test_flow_rejects_inconsistent_records(overrides: dict[str, object]) -> None:
     with pytest.raises(ContractError):
         _flow(**overrides)
+
+
+def test_flow_id_repeat_number_separates_otherwise_identical_flows() -> None:
+    first = flow_id(_key(), 1, SHA_A)
+    assert flow_id(_key(), 1, SHA_A, 0) == first
+    assert len({first, flow_id(_key(), 1, SHA_A, 1), flow_id(_key(), 1, SHA_A, 2)}) == 3
+    with pytest.raises(ContractError, match="repeat"):
+        flow_id(_key(), 1, SHA_A, -1)

@@ -24,37 +24,73 @@ MALFORMED = "malformed"
 
 _ETHERTYPE_IP4 = 0x0800
 _ETHERTYPE_IP6 = 0x86DD
+_ETHERTYPE_PPPOE = 0x8864
 _VLAN_ETHERTYPES = (0x8100, 0x88A8, 0x9100)
+_MPLS_ETHERTYPES = (0x8847, 0x8848)
+_PPP_IP4 = 0x0021
+_PPP_IP6 = 0x0057
 _IP6_FRAGMENT = 44
 _IP6_AUTH = 51
 _IP6_EXTENSIONS = (0, 43, 60, _IP6_FRAGMENT, _IP6_AUTH)  # hop-by-hop, routing, destination
 _MAX_RECORD_BYTES = 1 << 28
+_MAX_FRAGMENT_TRAINS = 4096
 
 _U16 = struct.Struct(">H")
+_U32 = struct.Struct(">I")
 _PORTS = struct.Struct(">HH")
-_IP4_LEN_FRAG = struct.Struct(">H2xH")
+_IP4_LEN_ID_FRAG = struct.Struct(">HHH")
+
+# First fragments seen: (src, dst, datagram id) -> (sport, dport, proto). Later fragments
+# carry no transport header, so this is how they find their flow.
+_Fragments = dict[tuple[bytes, bytes, int], tuple[int, int, int]]
 
 
 class CaptureError(ValueError):
     pass
 
 
-def _decode_ip(ts_ns: int, buf: bytes, off: int, version: int) -> Packet | str:
+def _later_fragment(
+    ts_ns: int,
+    fragments: _Fragments,
+    key: tuple[bytes, bytes, int],
+    ip_len: int,
+    payload_len: int,
+    last: bool,
+) -> Packet | str:
+    first = fragments.get(key)
+    if first is None:  # its first fragment was not captured, or came later
+        return FRAGMENT
+    if payload_len < 0:
+        return MALFORMED
+    if last:
+        del fragments[key]
+    sport, dport, proto = first
+    return (ts_ns, key[0], sport, key[1], dport, proto, ip_len, payload_len, 0)
+
+
+def _decode_ip(
+    ts_ns: int, buf: bytes, off: int, version: int, fragments: _Fragments
+) -> Packet | str:
     captured = len(buf) - off
     if captured < 20 or buf[off] >> 4 != version:
         return MALFORMED
+    fragment_key = None
     if version == 4:
         header_len = (buf[off] & 0x0F) * 4
-        ip_len, frag = _IP4_LEN_FRAG.unpack_from(buf, off + 2)
+        ip_len, ident, frag = _IP4_LEN_ID_FRAG.unpack_from(buf, off + 2)
         if header_len < 20 or captured < header_len:
             return MALFORMED
-        if frag & 0x1FFF:  # not the first fragment, so no transport header
-            return FRAGMENT
         if ip_len == 0:  # written by a host that offloads TCP segmentation to the NIC
             ip_len = captured
         proto = buf[off + 9]
         src, dst = buf[off + 12 : off + 16], buf[off + 16 : off + 20]
         transport = off + header_len
+        more = frag & 0x2000
+        if frag & 0x1FFF:
+            key = (src, dst, proto << 16 | ident)
+            return _later_fragment(ts_ns, fragments, key, ip_len, ip_len - header_len, not more)
+        if more:
+            fragment_key = (src, dst, proto << 16 | ident)
     else:
         if captured < 40:
             return MALFORMED
@@ -67,10 +103,17 @@ def _decode_ip(ts_ns: int, buf: bytes, off: int, version: int) -> Packet | str:
             if transport + 8 > len(buf):
                 return MALFORMED
             if proto == _IP6_FRAGMENT:
-                if _U16.unpack_from(buf, transport + 2)[0] >> 3:
-                    return FRAGMENT
-                size = 8
-            elif proto == _IP6_AUTH:
+                field = _U16.unpack_from(buf, transport + 2)[0]
+                key = (src, dst, _U32.unpack_from(buf, transport + 4)[0])
+                transport += 8
+                if field >> 3:
+                    rest = ip_len - (transport - off)
+                    return _later_fragment(ts_ns, fragments, key, ip_len, rest, not field & 1)
+                if field & 1:
+                    fragment_key = key
+                proto = buf[transport - 8]
+                continue
+            if proto == _IP6_AUTH:
                 size = (buf[transport + 1] + 2) * 4
             else:
                 size = (buf[transport + 1] + 1) * 8
@@ -103,54 +146,75 @@ def _decode_ip(ts_ns: int, buf: bytes, off: int, version: int) -> Packet | str:
         payload = transport_len
     if payload < 0:
         return MALFORMED
+    if fragment_key is not None:
+        if len(fragments) >= _MAX_FRAGMENT_TRAINS:  # forget the oldest half
+            for stale in list(fragments)[: _MAX_FRAGMENT_TRAINS // 2]:
+                del fragments[stale]
+        fragments[fragment_key] = (sport, dport, proto)
     return (ts_ns, src, sport, dst, dport, proto, ip_len, payload, flags)
 
 
-def _decode_by_ethertype(ts_ns: int, buf: bytes, ethertype: int, off: int) -> Packet | str:
-    if ethertype == _ETHERTYPE_IP4:
-        return _decode_ip(ts_ns, buf, off, 4)
-    if ethertype == _ETHERTYPE_IP6:
-        return _decode_ip(ts_ns, buf, off, 6)
-    return NON_IP
-
-
-def _decode_ethernet(ts_ns: int, buf: bytes) -> Packet | str:
-    if len(buf) < 14:
-        return MALFORMED
-    off = 12
-    ethertype = _U16.unpack_from(buf, off)[0]
-    while ethertype in _VLAN_ETHERTYPES:
-        off += 4
-        if len(buf) < off + 2:
-            return MALFORMED
-        ethertype = _U16.unpack_from(buf, off)[0]
-    return _decode_by_ethertype(ts_ns, buf, ethertype, off + 2)
-
-
-def _decode_cooked(ts_ns: int, buf: bytes) -> Packet | str:
-    if len(buf) < 16:
-        return MALFORMED
-    return _decode_by_ethertype(ts_ns, buf, _U16.unpack_from(buf, 14)[0], 16)
-
-
-def _decode_cooked_v2(ts_ns: int, buf: bytes) -> Packet | str:
-    if len(buf) < 20:
-        return MALFORMED
-    return _decode_by_ethertype(ts_ns, buf, _U16.unpack_from(buf, 0)[0], 20)
-
-
-def _decode_raw(ts_ns: int, buf: bytes, off: int = 0) -> Packet | str:
+def _decode_raw(ts_ns: int, buf: bytes, fragments: _Fragments, off: int = 0) -> Packet | str:
     version = buf[off] >> 4 if len(buf) > off else 0
     if version not in (4, 6):
         return NON_IP
-    return _decode_ip(ts_ns, buf, off, version)
+    return _decode_ip(ts_ns, buf, off, version, fragments)
 
 
-def _decode_loopback(ts_ns: int, buf: bytes) -> Packet | str:
-    return _decode_raw(ts_ns, buf, 4)  # after the 4-byte address family
+def _decode_network(
+    ts_ns: int, buf: bytes, ethertype: int, off: int, fragments: _Fragments
+) -> Packet | str:
+    """Decode what follows a link header. `off` is the first byte after the ethertype."""
+    while ethertype in _VLAN_ETHERTYPES:
+        if len(buf) < off + 4:
+            return MALFORMED
+        ethertype = _U16.unpack_from(buf, off + 2)[0]
+        off += 4
+    if ethertype == _ETHERTYPE_IP4:
+        return _decode_ip(ts_ns, buf, off, 4, fragments)
+    if ethertype == _ETHERTYPE_IP6:
+        return _decode_ip(ts_ns, buf, off, 6, fragments)
+    if ethertype in _MPLS_ETHERTYPES:
+        while True:
+            if len(buf) < off + 4:
+                return MALFORMED
+            off += 4
+            if buf[off - 2] & 1:  # bottom of the label stack
+                return _decode_raw(ts_ns, buf, fragments, off)
+    if ethertype == _ETHERTYPE_PPPOE:
+        if len(buf) < off + 8:
+            return MALFORMED
+        ppp = _U16.unpack_from(buf, off + 6)[0]
+        if ppp == _PPP_IP4:
+            return _decode_ip(ts_ns, buf, off + 8, 4, fragments)
+        if ppp == _PPP_IP6:
+            return _decode_ip(ts_ns, buf, off + 8, 6, fragments)
+    return NON_IP
 
 
-_Decoder = Callable[[int, bytes], "Packet | str"]
+def _decode_ethernet(ts_ns: int, buf: bytes, fragments: _Fragments) -> Packet | str:
+    if len(buf) < 14:
+        return MALFORMED
+    return _decode_network(ts_ns, buf, _U16.unpack_from(buf, 12)[0], 14, fragments)
+
+
+def _decode_cooked(ts_ns: int, buf: bytes, fragments: _Fragments) -> Packet | str:
+    if len(buf) < 16:
+        return MALFORMED
+    return _decode_network(ts_ns, buf, _U16.unpack_from(buf, 14)[0], 16, fragments)
+
+
+def _decode_cooked_v2(ts_ns: int, buf: bytes, fragments: _Fragments) -> Packet | str:
+    if len(buf) < 20:
+        return MALFORMED
+    return _decode_network(ts_ns, buf, _U16.unpack_from(buf, 0)[0], 20, fragments)
+
+
+def _decode_loopback(ts_ns: int, buf: bytes, fragments: _Fragments) -> Packet | str:
+    return _decode_raw(ts_ns, buf, fragments, 4)  # after the 4-byte address family
+
+
+_Decoder = Callable[[int, bytes, _Fragments], "Packet | str"]
 
 # Keyed by pcap LINKTYPE value.
 _DECODERS: dict[int, _Decoder] = {
@@ -188,6 +252,7 @@ class CaptureReader:
 
     def __init__(self, handle: BinaryIO) -> None:
         self._handle = handle
+        self._fragments: _Fragments = {}
         self.packets = 0  # packet records in the file, decodable or not
         self.skipped: Counter[str] = Counter()
         self.link_types: list[int] = []
@@ -216,6 +281,7 @@ class CaptureReader:
         record = struct.Struct(order + "III")
         to_ns = 10**9 // units
         skipped = self.skipped
+        fragments = self._fragments
         while True:
             head = read(16)
             if not head:
@@ -230,7 +296,7 @@ class CaptureReader:
             if len(frame) < size:
                 break
             self.packets += 1
-            packet = decode(seconds * 10**9 + fraction * to_ns, frame)
+            packet = decode(seconds * 10**9 + fraction * to_ns, frame, fragments)
             if isinstance(packet, str):
                 skipped[packet] += 1
             else:
@@ -238,8 +304,15 @@ class CaptureReader:
         skipped["truncated_file"] += 1
 
     def _pcapng(self) -> Iterator[Packet]:
+        yield from self._pcapng_packets()
+        unsupported = self.skipped["unsupported_link_type"]
+        if unsupported and unsupported == self.packets:
+            raise CaptureError(f"unsupported link types {self.link_types}")
+
+    def _pcapng_packets(self) -> Iterator[Packet]:
         read = self._handle.read
         skipped = self.skipped
+        fragments = self._fragments
         order = "<"
         # Per interface of the current section: decoder, timestamp units per second, offset in ns.
         interfaces: list[tuple[_Decoder | None, int, int]] = []
@@ -270,27 +343,31 @@ class CaptureReader:
                 break
 
             if block_type == _BLOCK_INTERFACE:
+                if len(body) < 12:  # without it, later packets cannot be matched to an interface
+                    skipped["corrupt_record"] += 1
+                    return
                 link_type = struct.unpack_from(order + "H", body)[0]
                 units, offset_ns = _interface_clock(order, body[8:-4])
                 interfaces.append((_DECODERS.get(link_type), units, offset_ns))
                 if link_type not in self.link_types:
                     self.link_types.append(link_type)
                 continue
-            if block_type == _BLOCK_ENHANCED_PACKET:
-                index, high, low, size = struct.unpack_from(order + "IIII", body)
-                start = 20
-            elif block_type == _BLOCK_PACKET:
-                index, high, low, size = struct.unpack_from(order + "H2xIII", body)
-                start = 20
-            elif block_type == _BLOCK_SIMPLE_PACKET:
+            if block_type == _BLOCK_SIMPLE_PACKET:
                 self.packets += 1
                 skipped["no_timestamp"] += 1
                 continue
-            else:
+            if block_type not in (_BLOCK_ENHANCED_PACKET, _BLOCK_PACKET):
                 continue
 
             self.packets += 1
-            if index >= len(interfaces) or start + size > len(body) - 4:
+            if len(body) < 24:
+                skipped["corrupt_record"] += 1
+                continue
+            if block_type == _BLOCK_ENHANCED_PACKET:
+                index, high, low, size = struct.unpack_from(order + "IIII", body)
+            else:
+                index, high, low, size = struct.unpack_from(order + "H2xIII", body)
+            if index >= len(interfaces) or 20 + size > len(body) - 4:
                 skipped["corrupt_record"] += 1
                 continue
             decode, units, offset_ns = interfaces[index]
@@ -298,7 +375,10 @@ class CaptureReader:
                 skipped["unsupported_link_type"] += 1
                 continue
             ts_ns = ((high << 32) | low) * 10**9 // units + offset_ns
-            packet = decode(ts_ns, body[start : start + size])
+            if ts_ns < 0:
+                skipped["corrupt_record"] += 1
+                continue
+            packet = decode(ts_ns, body[20 : 20 + size], fragments)
             if isinstance(packet, str):
                 skipped[packet] += 1
             else:
@@ -313,7 +393,7 @@ def _interface_clock(order: str, options: bytes) -> tuple[int, int]:
     while at + 4 <= len(options):
         code, size = struct.unpack_from(order + "HH", options, at)
         value = options[at + 4 : at + 4 + size]
-        if code == 0:
+        if code == 0 or len(value) < size:
             break
         if code == _OPT_TSRESOL and size == 1:
             exponent = value[0] & 0x7F

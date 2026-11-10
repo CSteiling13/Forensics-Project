@@ -85,3 +85,37 @@ def test_flows_reports_a_bad_capture_and_fails(
     assert "error: not a pcap or pcapng capture" in capsys.readouterr().err
     assert main(["flows", str(tmp_path / "absent.pcap"), "-o", str(tmp_path / "o.csv")]) == 1
     assert "error: evidence file not found" in capsys.readouterr().err
+
+
+def test_flows_refuses_to_write_over_the_capture(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    before = capture.read_bytes()
+    link = tmp_path / "alias.pcap"
+    link.symlink_to(capture)
+
+    for output in (capture, link):
+        assert main(["flows", str(capture), "-o", str(output)]) == 1
+        assert "refusing to write the output over the capture" in capsys.readouterr().err
+        assert capture.read_bytes() == before
+
+
+def test_failed_extraction_leaves_no_output_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wifi = write_pcap(tmp_path / "wifi.pcap", [(0, b"\x00" * 40)], link_type=105)
+    unsorted = write_pcap(
+        tmp_path / "unsorted.pcap",
+        [(5_000_000, udp(CLIENT, 1, SERVER, 2)), (0, udp(CLIENT, 1, SERVER, 2))],
+    )
+    output = tmp_path / "flows.csv"
+    output.write_text("previous run\n", encoding="utf-8")
+
+    assert main(["flows", str(wifi), "-o", str(output)]) == 1
+    assert "unsupported link type 105" in capsys.readouterr().err
+    assert main(["flows", str(unsorted), "-o", str(output)]) == 1
+    assert "not in time order" in capsys.readouterr().err
+
+    assert output.read_text(encoding="utf-8") == "previous run\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["flows.csv", "unsorted.pcap", "wifi.pcap"]
