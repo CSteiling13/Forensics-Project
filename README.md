@@ -10,7 +10,7 @@ It answers the questions an investigator starts with: which hosts behaved abnorm
 
 ## Features
 
-- **Evidence integrity.** The capture is opened read-only, hashed before it is read and checked again afterwards. Every output names the SHA-256 of the capture it came from.
+- **Evidence integrity.** The capture is opened read-only, hashed before it is read and checked again afterwards. Flows, alerts, incidents and the report each carry the SHA-256 of the capture they came from.
 - **Flow extraction.** Reads pcap and pcapng directly (Ethernet, VLAN, MPLS, PPPoE, Linux cooked, raw IP; IPv4 and IPv6) and builds bidirectional flows with documented timeouts. About 85,000 packets per second on real traffic, in constant memory per open flow.
 - **Anomaly detection.** Two detectors behind one interface: a statistical baseline (`ecdf_tail`) and Isolation Forest. Both learn from baseline flows only. No address or port number is used as a feature.
 - **Alerts with reasons.** Each alert names the flow, its rank and score, the features that made it unusual and how rare each is in the baseline, and a Wireshark display filter that selects its packets in the original capture.
@@ -54,7 +54,7 @@ uv run ntad flows normal.pcap -o baseline-flows.csv
 uv run ntad investigate suspect.pcap --baseline baseline-flows.csv -o case/
 ```
 
-`investigate` prints a summary and writes four files into `case/`:
+`investigate` uses the baseline detector with the context features, prints a summary, and writes four files into `case/`:
 
 | File | Content |
 |---|---|
@@ -86,8 +86,8 @@ Every command has `--help`. A bad input gives a one-line error and a non-zero ex
 |---|---|
 | `src/ntad/` | The tool. One module per stage: `integrity`, `capture`, `flows`, `features`, `detectors/`, `alerts`, `narrative`, `evaluation/`, `pipeline`, `cli` |
 | `tests/` | Unit and end-to-end tests. Captures used by tests are built in code |
-| `docs/` | Report and slides |
-| `data/` | Sample data for the demonstration |
+| `docs/` | The written report and the presentation slides |
+| `data/` | Sample data for the demonstration. Captures themselves are kept out of the repository |
 
 ## How it works
 
@@ -99,9 +99,11 @@ Flows follow the usual conventions: a TCP flow idles out after 300 s, UDP and ot
 
 ### Incidents and the case report
 
-An incident is the alerts of one initiating host whose flows start no more than five minutes apart. It records its time span, counts, the hosts and services it reached, the features its alerts cite most, its three highest-ranked alerts, and a display filter for all of that host's packets in the time span.
+An incident is the alerts of one initiating host whose flows start no more than five minutes apart. It records its time span, counts, the hosts and services it contacted, the features its alerts cite most, and its three highest-ranked alerts. Its members are the lines of `alerts.jsonl` from that host that start between the incident's first and last start time. Its display filter selects every packet of that host in the time span, alerted or not.
 
-A pattern is named when the counts reach a stated threshold: 100 or more distinct ports on one host, 20 or more hosts, 100 or more alerts to one service, or 100 MB or more. Patterns describe what was counted. They are not a verdict on intent, and the report says so, along with the other things flow metadata cannot show: content, people, and attacks that look like ordinary traffic.
+A pattern is named when the counts reach a stated threshold: 100 or more distinct ports on one host, 20 or more hosts, 100 or more alerts to one service, or 100 MB or more in total. Patterns describe what was counted, not intent. TCP flows that began without a SYN from the host are counted apart and left out of the pattern, because a reply recorded as a flow of its own makes the target look like the initiator: without this, a scanned server appears to be scanning.
+
+The report closes with what flow metadata cannot show: content, people, attacks that look like ordinary traffic, and that an incident is a burst of unusual flows, not a finding that an attack took place.
 
 On the Friday capture of CIC-IDS2017 (8.8 GB, 10 million packets) `investigate` takes about three minutes and turns 258,459 alerted flows into 434 incidents. The four largest are the dataset's port scans and its denial-of-service attack, from the attacking address.
 
@@ -172,11 +174,11 @@ Captures and datasets are never committed. Keep them outside the repository.
 
 ## Development checks
 
+These need the development tools, which `uv sync` installs.
+
 ```bash
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run pytest
 ```
-
-Captures and datasets are never committed. Keep them outside the repository.

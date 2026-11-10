@@ -367,8 +367,8 @@ def test_alerts_writes_ranked_json_lines(
     lines = [json.loads(line) for line in alerts.read_text(encoding="utf-8").splitlines()]
     assert summary["flows"] == 51
     assert summary["alerts"] == summary["written"] == len(lines) >= 1
-    assert summary["settings"]["scored"]["evidence_sha256"] == [sha256_file(capture)]
-    assert summary["settings"]["train"]["evidence_sha256"] == [sha256_file(train)]
+    assert summary["settings"]["examined"]["evidence_sha256"] == [sha256_file(capture)]
+    assert summary["settings"]["baseline"]["evidence_sha256"] == [sha256_file(train)]
     top = lines[0]
     assert (top["rank"], top["dst_port"], top["proto"]) == (1, 21, 6)
     assert top["run_id"] == summary["run_id"]
@@ -471,22 +471,42 @@ def test_investigate_failures_write_nothing(
     capsys.readouterr()
     case = tmp_path / "case"
 
-    assert main(["investigate", str(baseline), "--baseline", str(baseline), "-o", str(case)]) == 1
-    assert "error: not a pcap or pcapng capture" in capsys.readouterr().err
-    assert main(["investigate", str(capture), "--baseline", str(capture), "-o", str(case)]) == 1
-    assert "error:" in capsys.readouterr().err
-    assert (
-        main(
-            [
-                "investigate",
-                str(tmp_path / "absent.pcap"),
-                "--baseline",
-                str(baseline),
-                "-o",
-                str(case),
-            ]
-        )
-        == 1
-    )
-    assert "error: evidence file not found" in capsys.readouterr().err
+    def run(capture_path: Path, baseline_path: Path, folder: Path = case) -> str:
+        args = ["investigate", str(capture_path), "--baseline", str(baseline_path)]
+        assert main([*args, "-o", str(folder)]) == 1
+        return capsys.readouterr().err
+
+    assert "error: not a pcap or pcapng capture" in run(baseline, baseline)
+    assert "error:" in run(capture, capture)
+    assert "error: evidence file not found" in run(tmp_path / "absent.pcap", baseline)
+    assert "the case folder is an existing file" in run(capture, baseline, folder=baseline)
     assert not case.exists()
+
+
+def test_investigate_never_writes_over_its_inputs_or_half_a_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = tmp_path / "case"
+    case.mkdir()
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    baseline = case / "flows.csv"
+    assert main(["flows", str(capture), "-o", str(baseline)]) == 0
+    before = baseline.read_bytes()
+    args = ["investigate", str(capture), "--baseline", str(baseline), "-o", str(case)]
+
+    assert main(args) == 1
+    assert "refusing to write the case over an input" in capsys.readouterr().err
+    assert baseline.read_bytes() == before
+
+    elsewhere = tmp_path / "normal.csv"
+    elsewhere.write_bytes(before)
+    args[3] = str(elsewhere)
+    assert main(args) == 0
+    whole = {p.name: p.read_bytes() for p in case.iterdir()}
+    # A leftover from a killed run blocks the last file: none of the four may change.
+    (case / "report.md.partial").write_text("stale", encoding="utf-8")
+    capsys.readouterr()
+    assert main(args) == 1
+    assert "File exists" in capsys.readouterr().err
+    (case / "report.md.partial").unlink()
+    assert {p.name: p.read_bytes() for p in case.iterdir()} == whole

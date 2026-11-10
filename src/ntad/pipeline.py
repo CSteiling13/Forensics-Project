@@ -1,4 +1,4 @@
-"""Flows to alerts in one call: features, fit, score, threshold, reasons."""
+"""The stages joined up: flows to alerts, and a capture to a case."""
 
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ import sklearn
 
 from ntad import __version__
 from ntad.alerts import RaisedAlert, raise_alerts, score_threshold
-from ntad.contracts import EvidenceFile, Flow
+from ntad.contracts import Flow
 from ntad.detectors.base import check_seed
 from ntad.features import FeatureTable, build_features
-from ntad.flows import CaptureStats, FlowExtractor, evidence_hashes
+from ntad.flows import FlowExtractor, evidence_hashes
 from ntad.integrity import register_evidence, sha256_bytes, verify_evidence
-from ntad.narrative import DEFAULT_MERGE_GAP_S, Case, group_incidents
+from ntad.narrative import Case, group_incidents
 from ntad.registry import DETECTORS
 
 DEFAULT_ALERT_SHARE = 0.01
@@ -79,8 +79,8 @@ def detect(
         "seed": seed,
         "alert_share": alert_share,
         "reasons": reasons,
-        "train": _input(train_flows, train),
-        "scored": _input(flows, scored),
+        "baseline": _input(train_flows, train),
+        "examined": _input(flows, scored),
     }
     # The same settings on the same flows always give the same ID.
     run_id = sha256_bytes(json.dumps(settings, sort_keys=True).encode("utf-8"))[:16]
@@ -102,25 +102,20 @@ def detect(
     return DetectionRun(run_id, settings, threshold, len(flows), alerts)
 
 
+# What investigate runs with. The baseline detector needs no tuning and no seed, and the
+# context features are what make scans and floods stand out.
+INVESTIGATE_DETECTOR = "ecdf_tail"
+INVESTIGATE_FEATURES = "flow_context"
+
+
 @dataclass(frozen=True, slots=True)
 class Investigation:
-    evidence: EvidenceFile
-    capture: CaptureStats
     flows: list[Flow]
     run: DetectionRun
     case: Case
 
 
-def investigate(
-    capture: Path,
-    baseline_flows: Sequence[Flow],
-    *,
-    detector: str,
-    feature_set: str,
-    seed: int,
-    alert_share: float = DEFAULT_ALERT_SHARE,
-    merge_gap_s: float = DEFAULT_MERGE_GAP_S,
-) -> Investigation:
+def investigate(capture: Path, baseline_flows: Sequence[Flow]) -> Investigation:
     """Capture to case: flows, alerts against the baseline, incidents.
 
     The capture is hashed before it is read and checked again afterwards.
@@ -134,20 +129,21 @@ def investigate(
     run = detect(
         baseline_flows,
         flows,
-        detector=detector,
-        feature_set=feature_set,
-        seed=seed,
-        alert_share=alert_share,
+        detector=INVESTIGATE_DETECTOR,
+        feature_set=INVESTIGATE_FEATURES,
+        seed=0,
     )
     case = Case(
         run_id=run.run_id,
         settings=run.settings,
         threshold=run.threshold,
+        evidence=evidence,
+        packets=extractor.stats.packets,
+        skipped=dict(extractor.stats.skipped),
         flows=run.flows,
         alerts=len(run.alerts),
         ts_first_ns=min(flow.ts_start_ns for flow in flows),
         ts_last_ns=max(flow.ts_end_ns for flow in flows),
-        merge_gap_s=merge_gap_s,
-        incidents=group_incidents(run.alerts, run.run_id, merge_gap_s),
+        incidents=group_incidents(run.alerts, run.run_id),
     )
-    return Investigation(evidence, extractor.stats, flows, run, case)
+    return Investigation(flows, run, case)

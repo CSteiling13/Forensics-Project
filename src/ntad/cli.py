@@ -6,8 +6,8 @@ import argparse
 import csv
 import json
 import sys
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import TextIO
@@ -33,7 +33,7 @@ from ntad.evaluation.labels import (
 from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
-from ntad.narrative import NarrativeError, incident_record, render_report
+from ntad.narrative import incident_record, render_report
 from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, RegistryError
 
@@ -51,7 +51,6 @@ _INPUT_ERRORS = (
     EvaluationError,
     AlertError,
     PipelineError,
-    NarrativeError,
     RegistryError,
 )
 
@@ -126,12 +125,6 @@ def _build_parser() -> argparse.ArgumentParser:
     investigate_cmd.add_argument(
         "--baseline", type=Path, required=True, help="flows CSV of traffic taken as normal"
     )
-    investigate_cmd.add_argument("--detector", choices=DETECTORS.names(), default="ecdf_tail")
-    investigate_cmd.add_argument(
-        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), default="flow_context"
-    )
-    investigate_cmd.add_argument("--seed", type=int, default=1)
-    investigate_cmd.add_argument("--share", type=float, default=DEFAULT_ALERT_SHARE)
     investigate_cmd.add_argument("-o", "--output", type=Path, required=True, help="case folder")
 
     commands.add_parser("detectors", help="list registered detectors")
@@ -242,91 +235,64 @@ def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+_CASE_FILES = ("flows.csv", "alerts.jsonl", "incidents.json", "report.md")
+
+
 def _investigate(args: argparse.Namespace) -> dict[str, object]:
     folder: Path = args.output
-    found = investigate(
-        args.capture,
-        _read_flows(args.baseline),
-        detector=args.detector,
-        feature_set=args.feature_set,
-        seed=args.seed,
-        alert_share=args.share,
-    )
-    folder.mkdir(parents=True, exist_ok=True)
+    if folder.exists() and not folder.is_dir():
+        raise PipelineError(f"the case folder is an existing file: {folder}")
+    outputs = [folder / name for name in _CASE_FILES]
+    for source in (args.capture, args.baseline):
+        if any(path.exists() and path.samefile(source) for path in outputs):
+            raise PipelineError(f"refusing to write the case over an input: {source}")
+    found = investigate(args.capture, _read_flows(args.baseline))
     incidents = [incident_record(incident) for incident in found.case.incidents]
-    with _replacing(folder / "flows.csv") as out:
-        write_flows_csv(found.flows, out)
-    with _replacing(folder / "alerts.jsonl") as out:
-        write_alerts_jsonl(found.run.alerts, out)
-    with _replacing(folder / "incidents.json") as out:
-        out.write(json.dumps(incidents, indent=2) + "\n")
-    with _replacing(folder / "report.md") as out:
-        out.write(render_report(found.case))
+    folder.mkdir(parents=True, exist_ok=True)
+    # All four are written before any is renamed, so a failure leaves the old case whole.
+    with ExitStack() as stack:
+        flows, alerts, listing, report = (stack.enter_context(_replacing(p)) for p in outputs)
+        write_flows_csv(found.flows, flows)
+        write_alerts_jsonl(found.run.alerts, alerts)
+        listing.write(json.dumps(incidents, indent=2) + "\n")
+        report.write(render_report(found.case))
     return {
-        "evidence": asdict(found.evidence),
+        "evidence": asdict(found.case.evidence),
         "run_id": found.run.run_id,
-        "packets": found.capture.packets,
-        "flows": found.run.flows,
-        "alerts": len(found.run.alerts),
+        "packets": found.case.packets,
+        "flows": found.case.flows,
+        "alerts": found.case.alerts,
         "incidents": len(incidents),
         "report": str(folder / "report.md"),
     }
 
 
+def _hash(args: argparse.Namespace) -> list[dict[str, object]]:
+    return [asdict(register_evidence(path)) for path in args.files]
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], object]] = {
+    "hash": _hash,
+    "flows": lambda args: _extract_flows(args.capture, args.output),
+    "label": lambda args: _label_flows(args.flows, args.dataset, args.output),
+    "features": lambda args: _compute_features(args.flows, args.feature_set, args.output),
+    "evaluate": lambda args: _evaluate(args)["metrics"],
+    "alerts": _write_alerts,
+    "investigate": _investigate,
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    if args.command == "hash":
-        try:
-            records = [asdict(register_evidence(path)) for path in args.files]
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(records, indent=2, sort_keys=True))
-    elif args.command == "flows":
-        try:
-            summary = _extract_flows(args.capture, args.output)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    elif args.command == "label":
-        try:
-            summary = _label_flows(args.flows, args.dataset, args.output)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    elif args.command == "features":
-        try:
-            summary = _compute_features(args.flows, args.feature_set, args.output)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    elif args.command == "evaluate":
-        try:
-            report = _evaluate(args)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(report["metrics"], indent=2, sort_keys=True))
-    elif args.command == "alerts":
-        try:
-            summary = _write_alerts(args)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    elif args.command == "investigate":
-        try:
-            summary = _investigate(args)
-        except _INPUT_ERRORS as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        print(json.dumps(summary, indent=2, sort_keys=True))
-    else:
-        for name in DETECTORS.names():
-            print(name)
+    if args.command == "detectors":
+        print("\n".join(DETECTORS.names()))
+        return 0
+    try:
+        result = _COMMANDS[args.command](args)
+    except _INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 
 
