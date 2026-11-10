@@ -6,7 +6,9 @@ It answers the questions an investigator starts with: which hosts behaved abnorm
 
 ## Team
 
-- TBD
+- Carter Steiling
+- Grant Alexander
+  
 
 ## Features
 
