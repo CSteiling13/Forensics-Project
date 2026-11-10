@@ -416,3 +416,77 @@ def test_alerts_failures_leave_inputs_alone(
     assert "seed must be between" in capsys.readouterr().err
     assert flows.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap", "flows.csv"]
+
+
+def test_investigate_writes_a_case_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    benign = [
+        (n * 1000, udp(CLIENT, 1000 + n, SERVER, 53, b"q" * (20 + n % 5))) for n in range(200)
+    ]
+    baseline_capture = write_pcap(tmp_path / "normal.pcap", benign)
+    scan = [(300_000 + n, tcp("10.9.9.9", 50000, SERVER, 1 + n, 0x02)) for n in range(120)]
+    capture = write_pcap(tmp_path / "c.pcap", [*benign[:30], *scan])
+    baseline = tmp_path / "normal.csv"
+    assert main(["flows", str(baseline_capture), "-o", str(baseline)]) == 0
+    capsys.readouterr()
+    case = tmp_path / "cases" / "one"
+    args = ["investigate", str(capture), "--baseline", str(baseline), "-o", str(case)]
+
+    assert main(args) == 0
+
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["evidence"]["sha256"] == sha256_file(capture)
+    assert (summary["packets"], summary["flows"]) == (150, 150)
+    assert summary["report"] == str(case / "report.md")
+    assert sorted(p.name for p in case.iterdir()) == [
+        "alerts.jsonl",
+        "flows.csv",
+        "incidents.json",
+        "report.md",
+    ]
+    alerts = (case / "alerts.jsonl").read_text(encoding="utf-8").splitlines()
+    incidents = json.loads((case / "incidents.json").read_text(encoding="utf-8"))
+    report = (case / "report.md").read_text(encoding="utf-8")
+    assert len(alerts) == summary["alerts"] >= 120
+    assert len(incidents) == summary["incidents"]
+    assert incidents[0]["actor"] == "10.9.9.9"
+    assert incidents[0]["patterns"] == ["many ports on one host"]
+    assert f"run `{summary['run_id']}`" in report
+    assert incidents[0]["incident_id"] in report
+    assert sha256_file(capture) in report
+    assert len((case / "flows.csv").read_text(encoding="utf-8").splitlines()) == 151
+
+    first = {p.name: p.read_bytes() for p in case.iterdir()}
+    assert main(args) == 0
+    assert {p.name: p.read_bytes() for p in case.iterdir()} == first
+
+
+def test_investigate_failures_write_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    baseline = tmp_path / "normal.csv"
+    assert main(["flows", str(capture), "-o", str(baseline)]) == 0
+    capsys.readouterr()
+    case = tmp_path / "case"
+
+    assert main(["investigate", str(baseline), "--baseline", str(baseline), "-o", str(case)]) == 1
+    assert "error: not a pcap or pcapng capture" in capsys.readouterr().err
+    assert main(["investigate", str(capture), "--baseline", str(capture), "-o", str(case)]) == 1
+    assert "error:" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "investigate",
+                str(tmp_path / "absent.pcap"),
+                "--baseline",
+                str(baseline),
+                "-o",
+                str(case),
+            ]
+        )
+        == 1
+    )
+    assert "error: evidence file not found" in capsys.readouterr().err
+    assert not case.exists()

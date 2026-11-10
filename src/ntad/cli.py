@@ -33,7 +33,8 @@ from ntad.evaluation.labels import (
 from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
-from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect
+from ntad.narrative import NarrativeError, incident_record, render_report
+from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, RegistryError
 
 # Everything a bad input file or argument can raise. Reported as one line, not a traceback.
@@ -50,6 +51,7 @@ _INPUT_ERRORS = (
     EvaluationError,
     AlertError,
     PipelineError,
+    NarrativeError,
     RegistryError,
 )
 
@@ -116,6 +118,21 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     alerts_cmd.add_argument("--limit", type=int, help="write only this many alerts, highest first")
     alerts_cmd.add_argument("-o", "--output", type=Path, required=True)
+
+    investigate_cmd = commands.add_parser(
+        "investigate", help="capture to flows, alerts, incidents and a case report"
+    )
+    investigate_cmd.add_argument("capture", type=Path)
+    investigate_cmd.add_argument(
+        "--baseline", type=Path, required=True, help="flows CSV of traffic taken as normal"
+    )
+    investigate_cmd.add_argument("--detector", choices=DETECTORS.names(), default="ecdf_tail")
+    investigate_cmd.add_argument(
+        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), default="flow_context"
+    )
+    investigate_cmd.add_argument("--seed", type=int, default=1)
+    investigate_cmd.add_argument("--share", type=float, default=DEFAULT_ALERT_SHARE)
+    investigate_cmd.add_argument("-o", "--output", type=Path, required=True, help="case folder")
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
@@ -225,6 +242,37 @@ def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _investigate(args: argparse.Namespace) -> dict[str, object]:
+    folder: Path = args.output
+    found = investigate(
+        args.capture,
+        _read_flows(args.baseline),
+        detector=args.detector,
+        feature_set=args.feature_set,
+        seed=args.seed,
+        alert_share=args.share,
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    incidents = [incident_record(incident) for incident in found.case.incidents]
+    with _replacing(folder / "flows.csv") as out:
+        write_flows_csv(found.flows, out)
+    with _replacing(folder / "alerts.jsonl") as out:
+        write_alerts_jsonl(found.run.alerts, out)
+    with _replacing(folder / "incidents.json") as out:
+        out.write(json.dumps(incidents, indent=2) + "\n")
+    with _replacing(folder / "report.md") as out:
+        out.write(render_report(found.case))
+    return {
+        "evidence": asdict(found.evidence),
+        "run_id": found.run.run_id,
+        "packets": found.capture.packets,
+        "flows": found.run.flows,
+        "alerts": len(found.run.alerts),
+        "incidents": len(incidents),
+        "report": str(folder / "report.md"),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
@@ -265,6 +313,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "alerts":
         try:
             summary = _write_alerts(args)
+        except _INPUT_ERRORS as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    elif args.command == "investigate":
+        try:
+            summary = _investigate(args)
         except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1

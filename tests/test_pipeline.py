@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from ntad import __version__
 from ntad.detectors.base import DetectorError
-from ntad.pipeline import DetectionRun, PipelineError, detect
+from ntad.integrity import sha256_file
+from ntad.pipeline import DetectionRun, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, FeatureMatrix, RegistryError, Scores
+from pcap_fixture import CLIENT, SERVER, tcp, udp, write_pcap
 from test_experiment import dataset
 
 
@@ -109,3 +113,38 @@ def test_bad_requests_are_rejected() -> None:
             run(seed=seed)
     with pytest.raises(RegistryError, match="unknown detector"):
         run("oracle")
+
+
+def test_investigate_goes_from_a_capture_to_incidents(tmp_path: Path) -> None:
+    train, _, _ = dataset()
+    quiet = [(n * 1000, udp(CLIENT, 1000 + n, SERVER, 53, b"q" * 30)) for n in range(20)]
+    scan = [(50_000 + n, tcp("10.9.9.9", 50000, SERVER, 1 + n, 0x02)) for n in range(120)]
+    capture = write_pcap(tmp_path / "c.pcap", [*quiet, *scan])
+    before = sha256_file(capture)
+
+    found = investigate(capture, train, detector="ecdf_tail", feature_set="flow_context", seed=1)
+
+    assert found.evidence.sha256 == before == sha256_file(capture)
+    assert found.capture.packets == 140
+    assert len(found.flows) == found.run.flows == found.case.flows == 140
+    assert found.case.alerts == len(found.run.alerts)
+    assert found.case.run_id == found.run.run_id
+    assert found.case.merge_gap_s == 300
+    assert found.case.ts_first_ns == min(flow.ts_start_ns for flow in found.flows)
+    assert found.case.ts_last_ns == max(flow.ts_end_ns for flow in found.flows)
+    top = found.case.incidents[0]
+    assert (top.actor, top.alerts, top.ports) == ("10.9.9.9", 120, 120)
+    assert top.patterns == ("many ports on one host",)
+    assert sum(incident.alerts for incident in found.case.incidents) == found.case.alerts
+
+    split = investigate(
+        capture, train, detector="ecdf_tail", feature_set="flow_context", seed=1, merge_gap_s=1e-5
+    )
+    assert len(split.case.incidents) > len(found.case.incidents)
+
+
+def test_investigate_refuses_a_capture_without_flows(tmp_path: Path) -> None:
+    train, _, _ = dataset()
+    empty = write_pcap(tmp_path / "arp.pcap", [(0, b"\x00" * 14)])
+    with pytest.raises(PipelineError, match="no flows in arp"):
+        investigate(empty, train, detector="ecdf_tail", feature_set="flow", seed=1)

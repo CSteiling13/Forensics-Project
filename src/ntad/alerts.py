@@ -37,7 +37,7 @@ def score_threshold(train_scores: Scores, share: float) -> float:
     return float(ranked[ranked.size - 1 - math.floor(ranked.size * share)])
 
 
-def _seconds(ts_ns: int) -> str:
+def epoch_text(ts_ns: int) -> str:
     return f"{ts_ns // _NS_PER_S}.{ts_ns % _NS_PER_S:09d}"
 
 
@@ -85,8 +85,8 @@ def display_filter(flow: Flow) -> str:
         protocol = "(" + " || ".join(f"{field} == {key.proto}" for field in _IPV6_NEXT) + ")"
     return (
         f"(({forward}) || ({backward})) && {protocol}"
-        f" && frame.time_epoch >= {_seconds(flow.ts_start_ns)}"
-        f" && frame.time_epoch <= {_seconds(flow.ts_end_ns)}"
+        f" && frame.time_epoch >= {epoch_text(flow.ts_start_ns)}"
+        f" && frame.time_epoch <= {epoch_text(flow.ts_end_ns)}"
     )
 
 
@@ -172,7 +172,8 @@ def raise_alerts(
     return raised
 
 
-def _utc(ts_ns: int) -> str:
+def utc_text(ts_ns: int) -> str:
+    """Nanoseconds since the epoch as an ISO 8601 UTC time, to the nanosecond."""
     whole = datetime.fromtimestamp(ts_ns // _NS_PER_S, tz=UTC)
     return f"{whole:%Y-%m-%dT%H:%M:%S}.{ts_ns % _NS_PER_S:09d}Z"
 
@@ -193,8 +194,8 @@ def write_alerts_jsonl(raised: Sequence[RaisedAlert], out: TextIO) -> None:
             "dst_ip": key.dst_ip,
             "dst_port": key.dst_port,
             "proto": key.proto,
-            "start_utc": _utc(flow.ts_start_ns),
-            "end_utc": _utc(flow.ts_end_ns),
+            "start_utc": utc_text(flow.ts_start_ns),
+            "end_utc": utc_text(flow.ts_end_ns),
             "ts_start_ns": flow.ts_start_ns,
             "ts_end_ns": flow.ts_end_ns,
             "packets": flow.packets,
