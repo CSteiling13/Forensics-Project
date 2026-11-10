@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and an Isolation Forest detector exist with tests. Alerting, evaluation metrics and the report are not implemented yet, and no command runs the detector on features.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. Alerting, evaluation metrics and the report are not implemented yet, and no command runs a detector on features.
 
 ## Team
 
