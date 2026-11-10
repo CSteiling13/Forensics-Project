@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import TextIO
 
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
@@ -39,21 +41,29 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@contextmanager
+def _replacing(output: Path) -> Iterator[TextIO]:
+    """Write beside the target and rename, so a failed run leaves no half-written file."""
+    partial = output.with_name(output.name + ".partial")
+    # Exclusive, so an existing file of that name, which may be the input, is never touched.
+    handle = partial.open("x", encoding="utf-8", newline="")
+    try:
+        with handle:
+            yield handle
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    partial.replace(output)
+
+
 def _extract_flows(capture: Path, output: Path) -> dict[str, object]:
     evidence = register_evidence(capture)
     if output.exists() and output.samefile(capture):
         raise IntegrityError(f"refusing to write the output over the capture: {output}")
     extractor = FlowExtractor(evidence)
-    # Written beside the target and renamed, so a failed run leaves no half-written file.
-    partial = output.with_name(output.name + ".partial")
-    try:
-        with partial.open("w", encoding="utf-8", newline="") as out:
-            write_flows_csv(extractor.flows(capture), out)
+    with _replacing(output) as out:
+        write_flows_csv(extractor.flows(capture), out)
         verify_evidence(capture, evidence)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
-    partial.replace(output)
     stats = asdict(extractor.stats)
     stats["skipped"] = dict(sorted(extractor.stats.skipped.items()))
     return {"evidence": asdict(evidence), "output": str(output), **stats}
@@ -63,17 +73,8 @@ def _label_flows(flows: Path, dataset: str, output: Path) -> dict[str, object]:
     rules = dataset_label_rules(dataset)
     if output.exists() and output.samefile(flows):
         raise LabelError(f"refusing to write the labels over the flows: {output}")
-    partial = output.with_name(output.name + ".partial")
-    try:
-        with (
-            flows.open(encoding="utf-8", newline="") as source,
-            partial.open("w", encoding="utf-8", newline="") as out,
-        ):
-            counts = write_labels_csv(read_flows_csv(source), rules, out)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
-    partial.replace(output)
+    with flows.open(encoding="utf-8", newline="") as source, _replacing(output) as out:
+        counts = write_labels_csv(read_flows_csv(source), rules, out)
     return {"output": str(output), "flows": counts.total(), "labels": dict(sorted(counts.items()))}
 
 
@@ -89,7 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "flows":
         try:
             summary = _extract_flows(args.capture, args.output)
-        except (IntegrityError, CaptureError, FlowError) as exc:
+        except (OSError, IntegrityError, CaptureError, FlowError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))

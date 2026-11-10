@@ -256,3 +256,134 @@ def test_cicids2017_rules_cover_the_published_attacks() -> None:
     }
     # Monday is attack-free: no rule may start before Tuesday 4 July 2017 00:00 UTC.
     assert min(rule.start_ns for rule in bundled) >= 1499126400 * SECOND
+
+
+DAY = 86400 * SECOND
+VICTIM2 = "192.168.10.51"
+FTP_END = 1499174416931403000
+SSH = (1499188141049616000, 1499195059018486000)
+LORIS_EARLY = (1499258926211817000, 1499258927000000000)
+LORIS = (1499258934539220000, 1499260278500956000)
+SLOWHTTP = (1499260537936810000, 1499261869331517000)
+HULK_FIRST = (HULK_EARLY, 1499262299999999999)
+HULK_MAIN = (HULK, 1499263641326171000)
+HULK_ALL = (HULK_EARLY, 1499263641326171000)
+GOLDENEYE = (1499263803231753000, 1499264408915718000)
+HEARTBLEED = (1499278335650811000, 1499279563294455000)
+BRUTE_EARLY = (1499343354880049000, 1499343531179279000)
+BRUTE_MAIN = (BRUTE, 1499346011622209000)
+XSS = (1499346935283859000, 1499348121341704000)
+SQLI_EARLY = (1499348127852814000, 1499348145720612000)
+SQLI = (1499348145732950000, 1499348575320284000)
+DROPBOX = (1499361542547210000, 1499366769364731000)
+DROPBOX_EARLY = (1499361228830533000, 1499361301251276000)
+COOLDISK = (1499363616453990000, 1499371339347892000)
+SCAN1 = (1499360431706755000, 1499360445728887000)
+SCAN2 = (1499362410884008000, 1499362444285175000)
+SCAN3_ALL = (SCAN3, 1499366764331875000)
+FRIDAY_SCAN1 = (1499446532117090000, 1499447948582083000)
+FRIDAY_SCAN2 = (1499449905450532000, 1499451841699238000)
+BOTNET_ALL = (BOTNET, 1499436122903736000)
+BOTNET_AFTER = (BOTNET_LATE, 1499457684606663000)
+DDOS = (1499453791796937000, 1499454972216560000)
+HEART: dict[str, object] = {"dst": VICTIM2, "dport": 444, "sport": 45022}
+REPLY: dict[str, object] = {"src": WEB, "sport": 80, "dst": ATTACKER, "dport": 40000}
+BOT: dict[str, object] = {"src": INSIDER, "dst": COMMAND_SERVER}
+MAC: dict[str, object] = {"src": "192.168.10.25", "dst": COMMAND_SERVER}
+
+# One flow per bundled rule: (window, flow fields, label, attempted, sides where the flow
+# just outside the window must get a different label).
+RULE_CASES: list[tuple[tuple[int, int], dict[str, object], str, int | None, str]] = [
+    ((FTP, FTP_END), {"dport": 21}, "FTP-Patator", None, "both"),
+    ((FTP, FTP_END), {"dport": 21, "fwd_payload": 0}, "FTP-Patator", 0, "both"),
+    ((FTP, FTP_END), {"dport": 21, "sport": 52108}, "FTP-Patator", 2, "both"),
+    (SSH, {"dport": 22}, "SSH-Patator", None, "both"),
+    (SSH, {"dport": 22, "fwd_payload": 0}, "SSH-Patator", 0, "both"),
+    (SSH, {"dport": 22, "fwd_payload": 32, "bwd_payload": 0}, "SSH-Patator", 3, "both"),
+    (LORIS_EARLY, {}, "DoS Slowloris", 5, "both"),
+    (LORIS, {}, "DoS Slowloris", None, "both"),
+    (LORIS, {"sport": 33362}, "DoS Slowloris", 2, "both"),
+    (LORIS, {"fwd_payload": 0}, "DoS Slowloris", 0, "both"),
+    (LORIS, {**REPLY, "bwd_payload": 0, "duration_ns": 199_800_000}, "DoS Slowloris", 6, "both"),
+    (LORIS, {"sport": 54114}, "DoS Slowloris", 4, "both"),
+    (SLOWHTTP, {}, "DoS Slowhttptest", None, "both"),
+    (SLOWHTTP, {"sport": 33372}, "DoS Slowhttptest", 2, "both"),
+    (SLOWHTTP, {"fwd_payload": 0}, "DoS Slowhttptest", 0, "both"),
+    (
+        SLOWHTTP,
+        {"fwd_payload": 0, "bwd_packets": 0, "duration_ns": 199_984_000},
+        "DoS Slowhttptest",
+        6,
+        "both",
+    ),
+    (SLOWHTTP, {"sport": 37670}, "DoS Slowhttptest", 4, "both"),
+    (HULK_FIRST, {"fwd_payload": 282}, "DoS Hulk", None, "before"),
+    (HULK_FIRST, {"sport": 43664}, "DoS Hulk", 4, "both"),
+    (HULK_MAIN, {"fwd_payload": 282}, "DoS Hulk", None, "after"),
+    (HULK_ALL, {"fwd_payload": 0}, "DoS Hulk", 0, "both"),
+    (HULK_ALL, {"fwd_payload": 281}, "DoS Hulk", 3, "both"),
+    (GOLDENEYE, {}, "DoS GoldenEye", None, "both"),
+    (GOLDENEYE, {"fwd_payload": 0}, "DoS GoldenEye", 0, "both"),
+    (HEARTBLEED, HEART, "Heartbleed", None, "both"),
+    (HEARTBLEED, {**HEART, "fwd_payload": 0}, "Heartbleed", 0, "both"),
+    (BRUTE_EARLY, {}, "Web Attack - Brute Force", 2, "both"),
+    (BRUTE_MAIN, {"fwd_packets": 21}, "Web Attack - Brute Force", None, "both"),
+    (BRUTE_MAIN, {"sport": 44464}, "Web Attack - Brute Force", None, "both"),
+    (BRUTE_MAIN, {"fwd_payload": 0, "fwd_packets": 20}, "Web Attack - Brute Force", 0, "both"),
+    (BRUTE_MAIN, {"fwd_packets": 5, "bwd_packets": 5}, "Web Attack - Brute Force", 4, "both"),
+    (XSS, {"fwd_packets": 150}, "Web Attack - XSS", None, "both"),
+    (XSS, {"fwd_payload": 0}, "Web Attack - XSS", 0, "both"),
+    (XSS, {"fwd_packets": 149}, "Web Attack - XSS", 2, "both"),
+    (SQLI_EARLY, {"sport": 36188}, "Web Attack - SQL Injection", 2, "both"),
+    (SQLI, {}, "Web Attack - SQL Injection", None, "both"),
+    (SQLI_EARLY, {"fwd_payload": 0}, "Web Attack - SQL Injection", 0, "both"),
+    (DROPBOX, BOT, "Infiltration", None, "both"),
+    (DROPBOX, {**BOT, "fwd_payload": 0}, "Infiltration", 0, "both"),
+    (DROPBOX_EARLY, {"src": "192.168.10.9", "dst": COMMAND_SERVER}, "Infiltration", 2, "both"),
+    (COOLDISK, MAC, "Infiltration", None, "both"),
+    (COOLDISK, {**MAC, "fwd_payload": 0}, "Infiltration", 0, "both"),
+    (SCAN1, {"dst": VICTIM2, "sport": 50133, "dport": 9}, "Infiltration - Portscan", None, "both"),
+    (SCAN2, {"src": INSIDER, "dst": "192.168.10.5"}, "Infiltration - Portscan", None, "both"),
+    (SCAN3_ALL, {"src": INSIDER, "dst": "192.168.10.19"}, "Infiltration - Portscan", None, "both"),
+    (
+        SCAN3_ALL,
+        {"src": INSIDER, "dst": WEB, "fwd_payload": 175},
+        "Infiltration - Portscan",
+        None,
+        "both",
+    ),
+    (SCAN3_ALL, {"src": INSIDER, "dst": WEB, "fwd_payload": 176}, BENIGN, None, "none"),
+    (SCAN3_ALL, {"src": INSIDER, "dst": WEB, "fwd_payload": 20514}, BENIGN, None, "none"),
+    (FRIDAY_SCAN1, {"dport": 9}, "Portscan", None, "both"),
+    (FRIDAY_SCAN2, {"dport": 9}, "Portscan", None, "both"),
+    (BOTNET_ALL, BOT, "Botnet", None, "both"),
+    (BOTNET_ALL, {**BOT, "fwd_payload": 0}, "Botnet", 0, "both"),
+    (BOTNET_AFTER, BOT, "Botnet", 1, "both"),
+    (DDOS, {}, "DDoS", None, "both"),
+    (DDOS, {"fwd_payload": 0}, "DDoS", 0, "both"),
+]
+
+
+@pytest.mark.parametrize(("window", "fields", "label", "attempted", "outside"), RULE_CASES)
+def test_every_cicids2017_rule_decides_its_window(
+    window: tuple[int, int],
+    fields: dict[str, object],
+    label: str,
+    attempted: int | None,
+    outside: str,
+) -> None:
+    bundled = dataset_label_rules("cicids2017")
+    start, end = window
+
+    def at(time_ns: int) -> tuple[str, int | None]:
+        return label_flow(flow(time_ns, **fields), bundled)  # type: ignore[arg-type]
+
+    assert at(start) == at(end) == (label, attempted)
+    if outside in ("both", "before"):
+        assert at(start - 1) != (label, attempted)
+    if outside in ("both", "after"):
+        assert at(end + 1) != (label, attempted)
+
+
+def test_cicids2017_has_no_rule_without_a_case() -> None:
+    assert len(dataset_label_rules("cicids2017")) == len(RULE_CASES) - 1

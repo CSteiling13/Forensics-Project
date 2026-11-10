@@ -167,3 +167,30 @@ def test_label_failures_leave_no_output(tmp_path: Path, capsys: pytest.CaptureFi
 
     assert not_flows.read_text(encoding="utf-8") == "a,b\n"
     assert [p.name for p in tmp_path.iterdir()] == ["notes.csv"]
+
+
+def test_an_input_named_like_the_temporary_file_survives(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap.partial", [(0, udp(CLIENT, 1, SERVER, 2))])
+    flows = tmp_path / "flows.csv.partial"
+    flows.write_text("a,b\n", encoding="utf-8")
+    before = capture.read_bytes()
+
+    assert main(["flows", str(capture), "-o", str(tmp_path / "c.pcap")]) == 1
+    assert "File exists" in capsys.readouterr().err
+    args = ["label", str(flows), "--dataset", "cicids2017", "-o", str(tmp_path / "flows.csv")]
+    assert main(args) == 1
+    assert "File exists" in capsys.readouterr().err
+
+    assert capture.read_bytes() == before
+    assert flows.read_text(encoding="utf-8") == "a,b\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap.partial", "flows.csv.partial"]
+
+
+def test_flows_reports_a_missing_output_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    assert main(["flows", str(capture), "-o", str(tmp_path / "absent" / "flows.csv")]) == 1
+    assert "error:" in capsys.readouterr().err

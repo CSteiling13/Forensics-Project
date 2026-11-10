@@ -36,13 +36,13 @@ Development and evaluation use the CIC-IDS2017 packet captures (Sharafaldin, Hab
 
 The labels that ship with that dataset have documented errors, so `ntad label` does not use them. It applies the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018" (IEEE CNS 2022) to our own flows. Each rule is a time window for the flow's first packet plus endpoints, ports and bounds on a few counters; the rules are in `src/ntad/evaluation/cicids2017.toml` in the order of the published notebook, and the last rule that matches a flow decides. A flow no rule matches is `BENIGN`.
 
-`labels.csv` has one row per flow: `flow_id`, `label`, and `attempted`. `attempted` is filled for flows that belong to an attack but did not carry it out, such as a handshake with no request, and holds the paper's category number. Whether those count as attacks is a choice for the evaluation, so they are kept apart.
+`labels.csv` has one row per flow: `flow_id`, `label`, and `attempted`. `attempted` is filled for flows that belong to an attack but did not carry it out, such as a handshake with no request, and holds the category number used by the labelling logic's authors. Whether those count as attacks is a choice for the evaluation, so they are kept apart.
 
 Limits of the labels:
 
 - The rules were written for flows cut by a different tool with different timeouts. Conditions on addresses, ports and start time carry over directly. Conditions on packet counts, payload totals and duration are applied to our flows as they are, and can fall differently where the two tools split a connection differently.
 - One published exception is not applied: benign flows during the third port scan on Thursday identified by a largest payload of 408 bytes, which our flow records do not carry.
-- A rule names the initiator and responder. A flow whose first packets were not captured can have them the wrong way round and miss its rule.
+- A rule names the initiator and responder, so traffic the victim appears to start is not covered. That happens when a flow's first packets were not captured, and when a reply is recorded just before its request: a reset answering a scan probe can then form a one-packet flow of its own, from the victim, labelled `BENIGN`.
 
 Captures and datasets are never committed. Keep them outside the repository.
 
