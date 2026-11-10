@@ -14,6 +14,7 @@ ntad = "ntad.cli:main"
 
 [dependency-groups]
 dev = [
+    "dpkt>=1.9.8",
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -50,7 +51,7 @@ select = [
     "RUF",
 ]
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S311"]
 "src/ntad/cli.py" = ["T20"]
 
 [tool.mypy]
@@ -61,8 +62,8 @@ files = ["src", "tests"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-# scikit-learn ships no type information.
-module = ["sklearn.*"]
+# These libraries ship no type information.
+module = ["sklearn.*", "dpkt.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

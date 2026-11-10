@@ -11,7 +11,9 @@ from pathlib import Path
 
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
-from ntad.integrity import IntegrityError, register_evidence
+from ntad.capture import CaptureError
+from ntad.flows import FlowError, FlowExtractor, write_flows_csv
+from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.registry import DETECTORS
 
 
@@ -23,8 +25,32 @@ def _build_parser() -> argparse.ArgumentParser:
     hash_cmd = commands.add_parser("hash", help="print name, size and SHA-256 of capture files")
     hash_cmd.add_argument("files", nargs="+", type=Path)
 
+    flows_cmd = commands.add_parser("flows", help="extract flows from a capture to CSV")
+    flows_cmd.add_argument("capture", type=Path)
+    flows_cmd.add_argument("-o", "--output", type=Path, required=True)
+
     commands.add_parser("detectors", help="list registered detectors")
     return parser
+
+
+def _extract_flows(capture: Path, output: Path) -> dict[str, object]:
+    evidence = register_evidence(capture)
+    if output.exists() and output.samefile(capture):
+        raise IntegrityError(f"refusing to write the output over the capture: {output}")
+    extractor = FlowExtractor(evidence)
+    # Written beside the target and renamed, so a failed run leaves no half-written file.
+    partial = output.with_name(output.name + ".partial")
+    try:
+        with partial.open("w", encoding="utf-8", newline="") as out:
+            write_flows_csv(extractor.flows(capture), out)
+        verify_evidence(capture, evidence)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    partial.replace(output)
+    stats = asdict(extractor.stats)
+    stats["skipped"] = dict(sorted(extractor.stats.skipped.items()))
+    return {"evidence": asdict(evidence), "output": str(output), **stats}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -36,6 +62,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(records, indent=2, sort_keys=True))
+    elif args.command == "flows":
+        try:
+            summary = _extract_flows(args.capture, args.output)
+        except (IntegrityError, CaptureError, FlowError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2, sort_keys=True))
     else:
         for name in DETECTORS.names():
             print(name)

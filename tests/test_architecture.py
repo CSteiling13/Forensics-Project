@@ -17,6 +17,7 @@ IMPORT_ORDER = (
     "registry",
     "config",
     "manifest",
+    "capture",
     "flows",
     "features",
     "detectors",
