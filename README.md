@@ -27,6 +27,8 @@ uv run ntad detectors
 
 `ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
 
+Flows follow the usual conventions: a TCP flow idles out after 300 s, UDP and other protocols after 60 s, any flow is cut after 1800 s, and a closed TCP connection stops collecting packets 5 s after its FIN exchange or reset. Packets that cannot be placed in a flow are counted by reason in the summary.
+
 Captures and datasets are never committed. Keep them outside the repository.
 
 ## Development checks

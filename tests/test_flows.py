@@ -10,6 +10,7 @@ import dpkt
 import pytest
 
 import ntad.flows
+from ntad.capture import CaptureError
 from ntad.contracts import Flow
 from ntad.flows import (
     FLOW_COLUMNS,
@@ -102,7 +103,7 @@ def test_complete_tcp_session_is_one_flow_with_exact_counters(tmp_path: Path) ->
     assert flow.iat_sq_sum_ns2 == 7 * 10_000_000**2 + 500_000_000**2
 
     assert (stats.packets, stats.flow_packets, stats.flows) == (9, 9, 1)
-    assert stats.link_type == 1
+    assert stats.link_types == (1,)
     assert not stats.skipped
 
 
@@ -378,7 +379,7 @@ def test_raw_ip_link_types(tmp_path: Path, link_type: int) -> None:
     datagram = dpkt.udp.UDP(sport=1, dport=2)
     packet = ip_packet(CLIENT, SERVER, 17, bytes(datagram))
     (flow,), stats = extract(capture(tmp_path, [(0, packet)], link_type=link_type))
-    assert (flow.key.src_ip, stats.link_type) == (CLIENT, link_type)
+    assert (flow.key.src_ip, stats.link_types) == (CLIENT, (link_type,))
 
 
 def test_raw_ip_with_unknown_version_is_non_ip(tmp_path: Path) -> None:
@@ -436,14 +437,14 @@ def test_cut_udp_header_and_impossible_tcp_offset_are_malformed(tmp_path: Path) 
 
 def test_unsupported_link_type_is_an_error(tmp_path: Path) -> None:
     path = capture(tmp_path, [(0, b"\x00" * 40)], link_type=105)  # 802.11
-    with pytest.raises(FlowError, match="unsupported link type 105"):
+    with pytest.raises(CaptureError, match="unsupported link type 105"):
         extract(path)
 
 
 def test_file_that_is_not_a_capture_is_an_error(tmp_path: Path) -> None:
     path = tmp_path / "notes.pcap"
     path.write_bytes(b"this is not a capture file at all")
-    with pytest.raises(FlowError, match="not a pcap or pcapng capture"):
+    with pytest.raises(CaptureError, match="not a pcap or pcapng capture"):
         extract(path)
 
 
@@ -583,3 +584,66 @@ def test_csv_is_sorted_complete_and_reproducible(tmp_path: Path) -> None:
 def test_timeouts_must_be_positive(name: str, value: float) -> None:
     with pytest.raises(FlowError, match=name):
         FlowConfig(**{name: value})
+
+
+def test_direction_is_kept_across_an_active_timeout_split(tmp_path: Path) -> None:
+    # The first packet after the split comes from the server, which must not become the initiator.
+    records = [(seconds(100 * i), tcp(CLIENT, 40000, SERVER, 443, ACK)) for i in range(19)]
+    records.append((seconds(1900), tcp(SERVER, 443, CLIENT, 40000, ACK)))
+    flows, _ = extract(capture(tmp_path, records))
+    assert [f.end_reason for f in flows] == ["active", "eof"]
+    assert [(f.key.src_ip, f.key.src_port) for f in flows] == [(CLIENT, 40000)] * 2
+    assert (flows[1].fwd.packets, flows[1].bwd.packets) == (0, 1)
+
+
+@pytest.mark.parametrize(("delay_s", "expected"), [(5.0, [10]), (5.000001, [9, 1])])
+def test_closed_connection_collects_stray_packets_only_briefly(
+    tmp_path: Path, delay_s: float, expected: list[int]
+) -> None:
+    closed_at = 0.560  # second FIN of tcp_session()
+    stray = (seconds(closed_at + delay_s), tcp(SERVER, 443, CLIENT, 40000, ACK))
+    flows, _ = extract(capture(tmp_path, [*tcp_session(), stray]))
+    assert [f.packets for f in flows] == expected
+    assert flows[0].end_reason == "fin"
+
+
+def test_close_linger_is_configurable(tmp_path: Path) -> None:
+    stray = (seconds(2), tcp(SERVER, 443, CLIENT, 40000, ACK))
+    path = capture(tmp_path, [*tcp_session(), stray])
+    flows, _ = extract(path, FlowConfig(tcp_close_linger_s=1))
+    assert [f.packets for f in flows] == [9, 1]
+
+
+def test_one_sided_fin_does_not_close_the_flow(tmp_path: Path) -> None:
+    records = [
+        (0, tcp(CLIENT, 40000, SERVER, 443, FIN | ACK)),
+        (seconds(30), tcp(SERVER, 443, CLIENT, 40000, PSH | ACK, b"late")),
+    ]
+    (flow,), _ = extract(capture(tmp_path, records))
+    assert (flow.packets, flow.end_reason) == (2, "eof")
+
+
+def test_reset_after_fin_keeps_the_first_close_reason(tmp_path: Path) -> None:
+    records = [*tcp_session(), (seconds(1), tcp(CLIENT, 40000, SERVER, 443, RST))]
+    (flow,), _ = extract(capture(tmp_path, records))
+    assert (flow.packets, flow.end_reason, flow.fwd.rst) == (10, "fin", 1)
+
+
+def test_sctp_flows_are_separated_by_port(tmp_path: Path) -> None:
+    def sctp(sport: int) -> bytes:
+        return ethernet(ip_packet(CLIENT, SERVER, 132, struct.pack(">HHII", sport, 9, 1, 0)))
+
+    flows, _ = extract(capture(tmp_path, [(0, sctp(1)), (1, sctp(2)), (2, sctp(1))]))
+    assert sorted(f.packets for f in flows) == [1, 2]
+
+
+def test_urgent_flag_is_counted(tmp_path: Path) -> None:
+    (flow,), _ = extract(capture(tmp_path, [(0, tcp(CLIENT, 1, SERVER, 2, ACK | 0x20))]))
+    assert (flow.fwd.urg, flow.fwd.ack) == (1, 1)
+
+
+def test_late_packet_inside_the_flow_does_not_move_its_start_or_end(tmp_path: Path) -> None:
+    records = [(seconds(t), udp(CLIENT, 1, SERVER, 2)) for t in (0, 2, 1)]
+    (flow,), stats = extract(capture(tmp_path, records))
+    assert stats.out_of_order == 1
+    assert (flow.ts_start_ns, flow.ts_end_ns) == (T0_NS, T0_NS + 2 * 10**9)

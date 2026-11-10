@@ -11,7 +11,8 @@ from pathlib import Path
 
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
-from ntad.flows import FlowError, FlowExtractor, write_flows_csv
+from ntad.capture import CaptureError
+from ntad.flows import FlowExtractor, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.registry import DETECTORS
 
@@ -55,7 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "flows":
         try:
             summary = _extract_flows(args.capture, args.output)
-        except (IntegrityError, FlowError) as exc:
+        except (IntegrityError, CaptureError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))

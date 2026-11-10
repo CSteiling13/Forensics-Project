@@ -80,3 +80,55 @@ def write_pcap(
 
 def seconds(value: float) -> int:
     return round(value * 1_000_000)
+
+
+def _block(order: str, block_type: int, body: bytes) -> bytes:
+    body += b"\x00" * (-len(body) % 4)
+    length = struct.pack(order + "I", 12 + len(body))
+    return struct.pack(order + "I", block_type) + length + body + length
+
+
+def _option(order: str, code: int, value: bytes) -> bytes:
+    return struct.pack(order + "HH", code, len(value)) + value + b"\x00" * (-len(value) % 4)
+
+
+def pcapng_section(order: str = "<") -> bytes:
+    body = struct.pack(order + "IHHq", 0x1A2B3C4D, 1, 0, -1)
+    return _block(order, 0x0A0D0D0A, body)
+
+
+def pcapng_interface(
+    order: str = "<", link_type: int = 1, tsresol: int | None = None, tsoffset_s: int | None = None
+) -> bytes:
+    options = _option(order, 2, b"eth0")  # if_name, which readers must skip over
+    if tsresol is not None:
+        options += _option(order, 9, bytes([tsresol]))
+    if tsoffset_s is not None:
+        options += _option(order, 14, struct.pack(order + "q", tsoffset_s))
+    options += _option(order, 0, b"")
+    return _block(order, 1, struct.pack(order + "HHI", link_type, 0, 65535) + options)
+
+
+def pcapng_packet(order: str, interface: int, timestamp: int, frame: bytes) -> bytes:
+    """An Enhanced Packet Block. `timestamp` is in the interface's own units."""
+    head = struct.pack(
+        order + "IIIII", interface, timestamp >> 32, timestamp & 0xFFFFFFFF, len(frame), len(frame)
+    )
+    return _block(order, 6, head + frame)
+
+
+def pcapng_old_packet(order: str, interface: int, timestamp: int, frame: bytes) -> bytes:
+    head = struct.pack(
+        order + "HHIIII",
+        interface,
+        0,
+        timestamp >> 32,
+        timestamp & 0xFFFFFFFF,
+        len(frame),
+        len(frame),
+    )
+    return _block(order, 2, head + frame)
+
+
+def pcapng_simple_packet(order: str, frame: bytes) -> bytes:
+    return _block(order, 3, struct.pack(order + "I", len(frame)) + frame)

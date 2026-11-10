@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Bump when a record changes in a way that breaks stored output.
 SCHEMA_VERSION = 1
@@ -15,7 +16,7 @@ class ContractError(ValueError):
 
 
 def _require_sha256(value: str, field: str) -> None:
-    if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+    if len(value) != 64 or value.strip("0123456789abcdef"):
         raise ContractError(f"{field} must be 64 lowercase hex characters, got {value!r}")
 
 
@@ -29,6 +30,12 @@ class EvidenceFile:
         _require_sha256(self.sha256, "sha256")
         if self.size_bytes < 0:
             raise ContractError(f"size_bytes must not be negative, got {self.size_bytes}")
+
+
+# The same few hosts appear in most flows of a capture, so parsing each address once pays off.
+@lru_cache(maxsize=65536)
+def _canonical_ip(text: str) -> str:
+    return str(ipaddress.ip_address(text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +52,7 @@ class FlowKey:
         for field in ("src_ip", "dst_ip"):
             raw = getattr(self, field)
             try:
-                canonical = str(ipaddress.ip_address(raw))
+                canonical = _canonical_ip(raw)
             except ValueError as exc:
                 raise ContractError(f"{field} is not an IP address: {raw!r}") from exc
             # Store the canonical form so 2001:db8::1 and 2001:0db8:0::1 compare equal.
