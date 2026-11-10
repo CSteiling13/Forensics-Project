@@ -12,7 +12,8 @@ from pathlib import Path
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
 from ntad.capture import CaptureError
-from ntad.flows import FlowError, FlowExtractor, write_flows_csv
+from ntad.evaluation.labels import DATASETS, LabelError, dataset_label_rules, write_labels_csv
+from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.registry import DETECTORS
 
@@ -28,6 +29,11 @@ def _build_parser() -> argparse.ArgumentParser:
     flows_cmd = commands.add_parser("flows", help="extract flows from a capture to CSV")
     flows_cmd.add_argument("capture", type=Path)
     flows_cmd.add_argument("-o", "--output", type=Path, required=True)
+
+    label_cmd = commands.add_parser("label", help="write a ground-truth label for each flow")
+    label_cmd.add_argument("flows", type=Path, help="CSV written by the flows command")
+    label_cmd.add_argument("--dataset", choices=DATASETS, required=True)
+    label_cmd.add_argument("-o", "--output", type=Path, required=True)
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
@@ -53,6 +59,24 @@ def _extract_flows(capture: Path, output: Path) -> dict[str, object]:
     return {"evidence": asdict(evidence), "output": str(output), **stats}
 
 
+def _label_flows(flows: Path, dataset: str, output: Path) -> dict[str, object]:
+    rules = dataset_label_rules(dataset)
+    if output.exists() and output.samefile(flows):
+        raise LabelError(f"refusing to write the labels over the flows: {output}")
+    partial = output.with_name(output.name + ".partial")
+    try:
+        with (
+            flows.open(encoding="utf-8", newline="") as source,
+            partial.open("w", encoding="utf-8", newline="") as out,
+        ):
+            counts = write_labels_csv(read_flows_csv(source), rules, out)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    partial.replace(output)
+    return {"output": str(output), "flows": counts.total(), "labels": dict(sorted(counts.items()))}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
@@ -66,6 +90,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             summary = _extract_flows(args.capture, args.output)
         except (IntegrityError, CaptureError, FlowError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    elif args.command == "label":
+        try:
+            summary = _label_flows(args.flows, args.dataset, args.output)
+        except (OSError, FlowError, LabelError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))

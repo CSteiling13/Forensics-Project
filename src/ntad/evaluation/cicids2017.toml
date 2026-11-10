@@ -1,0 +1,568 @@
+# Ground truth for the CIC-IDS2017 captures (3 to 7 July 2017).
+#
+# Ported from the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen,
+# "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018",
+# IEEE CNS 2022 (github.com/GintsEngelen/CNS2022_Code, Labelling/
+# CICIDS2017_labelling_fixed_CICFlowMeter.ipynb). Rules are in the order of that notebook
+# and the last rule that matches a flow decides its label.
+#
+# start_ns and end_ns bound the flow's first packet, inclusive, in nanoseconds since the
+# epoch. `attempted` is the paper's category for flows that belong to an attack but did not
+# carry it out (0 means no payload from the initiator).
+#
+# Differences from the source:
+# - "a or b" conditions are written as two rules.
+# - The benign exceptions of the third Thursday port scan are written as BENIGN rules.
+#   One of them, initiator's largest payload equal to 408 bytes, needs a per-packet
+#   payload maximum that flow records do not carry, and is left out.
+# - The source rule for the artefact flow 8.0.6.4 -> 8.6.0.1 is not needed: nothing here
+#   labels it.
+
+# Tuesday: FTP-Patator
+
+[[rule]]
+label = "FTP-Patator"
+start_ns = 1499170672838272000
+end_ns = 1499174416931403000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [21]
+
+[[rule]]
+label = "FTP-Patator"
+attempted = 0
+start_ns = 1499170672838272000
+end_ns = 1499174416931403000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [21]
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "FTP-Patator"
+attempted = 2
+start_ns = 1499170672838272000
+end_ns = 1499174416931403000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [52108]
+dst_ports = [21]
+
+# Tuesday: SSH-Patator
+
+[[rule]]
+label = "SSH-Patator"
+start_ns = 1499188141049616000
+end_ns = 1499195059018486000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [22]
+
+[[rule]]
+label = "SSH-Patator"
+attempted = 0
+start_ns = 1499188141049616000
+end_ns = 1499195059018486000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [22]
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "SSH-Patator"
+attempted = 3
+start_ns = 1499188141049616000
+end_ns = 1499195059018486000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [22]
+fwd_payload_bytes = { max = 32 }
+bwd_payload_bytes = { max = 0 }
+
+# Wednesday: DoS Slowloris
+
+# Early launch of the tool with wrong parameters.
+[[rule]]
+label = "DoS Slowloris"
+attempted = 5
+start_ns = 1499258926211817000
+end_ns = 1499258927000000000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS Slowloris"
+start_ns = 1499258934539220000
+end_ns = 1499260278500956000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [33358, 33360, 33362, 54114]
+
+# Attack teardown flows.
+[[rule]]
+label = "DoS Slowloris"
+attempted = 2
+start_ns = 1499258934539220000
+end_ns = 1499260278500956000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [33358, 33360, 33362]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS Slowloris"
+attempted = 0
+start_ns = 1499258934539220000
+end_ns = 1499260278500956000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [33358, 33360, 33362, 54114]
+fwd_payload_bytes = { max = 0 }
+
+# Target unresponsive because of the attack.
+[[rule]]
+label = "DoS Slowloris"
+attempted = 6
+start_ns = 1499258934539220000
+end_ns = 1499260278500956000
+src = ["192.168.10.50"]
+dst = ["172.16.0.1"]
+src_ports = [80]
+not_dst_ports = [33358, 33360, 33362, 54114]
+bwd_payload_bytes = { max = 0 }
+duration_us = { min = 199800 }
+
+# Likely the dataset authors checking the web server.
+[[rule]]
+label = "DoS Slowloris"
+attempted = 4
+start_ns = 1499258934539220000
+end_ns = 1499260278500956000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [54114]
+dst_ports = [80]
+
+# Wednesday: DoS Slowhttptest
+
+[[rule]]
+label = "DoS Slowhttptest"
+start_ns = 1499260537936810000
+end_ns = 1499261869331517000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [33372]
+
+# Attack startup.
+[[rule]]
+label = "DoS Slowhttptest"
+attempted = 2
+start_ns = 1499260537936810000
+end_ns = 1499261869331517000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [33372]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS Slowhttptest"
+attempted = 0
+start_ns = 1499260537936810000
+end_ns = 1499261869331517000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [33372, 37670]
+fwd_payload_bytes = { max = 0 }
+
+# Retransmissions to a web server that is down.
+[[rule]]
+label = "DoS Slowhttptest"
+attempted = 6
+start_ns = 1499260537936810000
+end_ns = 1499261869331517000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [33372, 37670]
+fwd_payload_bytes = { max = 0 }
+bwd_packets = { max = 0 }
+duration_us = { min = 199984 }
+
+# Likely the dataset authors checking the web server.
+[[rule]]
+label = "DoS Slowhttptest"
+attempted = 4
+start_ns = 1499260537936810000
+end_ns = 1499261869331517000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [37670]
+dst_ports = [80]
+
+# Wednesday: DoS Hulk
+
+[[rule]]
+label = "DoS Hulk"
+start_ns = 1499262203194704000
+end_ns = 1499262299999999999
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [48678, 43664]
+
+# Benign requests from the attacker's address during the attack.
+[[rule]]
+label = "DoS Hulk"
+attempted = 4
+start_ns = 1499262203194704000
+end_ns = 1499262299999999999
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [48678, 43664]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS Hulk"
+start_ns = 1499262300000000000
+end_ns = 1499263641326171000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS Hulk"
+attempted = 0
+start_ns = 1499262203194704000
+end_ns = 1499263641326171000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [48678, 43664]
+fwd_payload_bytes = { max = 0 }
+
+# The smallest malicious request is 282 bytes.
+[[rule]]
+label = "DoS Hulk"
+attempted = 3
+start_ns = 1499262203194704000
+end_ns = 1499263641326171000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [48678, 43664]
+fwd_payload_bytes = { min = 1, max = 281 }
+
+# Wednesday: DoS GoldenEye
+
+[[rule]]
+label = "DoS GoldenEye"
+start_ns = 1499263803231753000
+end_ns = 1499264408915718000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+
+[[rule]]
+label = "DoS GoldenEye"
+attempted = 0
+start_ns = 1499263803231753000
+end_ns = 1499264408915718000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+fwd_payload_bytes = { max = 0 }
+
+# Wednesday: Heartbleed
+
+[[rule]]
+label = "Heartbleed"
+start_ns = 1499278335650811000
+end_ns = 1499279563294455000
+src = ["172.16.0.1"]
+dst = ["192.168.10.51"]
+src_ports = [45022]
+dst_ports = [444]
+
+[[rule]]
+label = "Heartbleed"
+attempted = 0
+start_ns = 1499278335650811000
+end_ns = 1499279563294455000
+src = ["172.16.0.1"]
+dst = ["192.168.10.51"]
+src_ports = [45022]
+dst_ports = [444]
+fwd_payload_bytes = { max = 0 }
+
+# Thursday: Web Attack - Brute Force
+
+[[rule]]
+label = "Web Attack - Brute Force"
+attempted = 2
+start_ns = 1499343354880049000
+end_ns = 1499343531179279000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+
+[[rule]]
+label = "Web Attack - Brute Force"
+start_ns = 1499343567660566000
+end_ns = 1499346011622209000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+fwd_packets = { min = 21 }
+
+[[rule]]
+label = "Web Attack - Brute Force"
+start_ns = 1499343567660566000
+end_ns = 1499346011622209000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [44464]
+dst_ports = [80]
+
+[[rule]]
+label = "Web Attack - Brute Force"
+attempted = 0
+start_ns = 1499343567660566000
+end_ns = 1499346011622209000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [44464]
+fwd_packets = { max = 20 }
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "Web Attack - Brute Force"
+attempted = 4
+start_ns = 1499343567660566000
+end_ns = 1499346011622209000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [44464]
+fwd_payload_bytes = { min = 1 }
+fwd_packets = { min = 5, max = 5 }
+bwd_packets = { min = 5, max = 5 }
+
+# Thursday: Web Attack - XSS
+
+[[rule]]
+label = "Web Attack - XSS"
+start_ns = 1499346935283859000
+end_ns = 1499348121341704000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [36180, 36182, 36184, 36186, 36188, 36190]
+fwd_packets = { min = 150 }
+
+[[rule]]
+label = "Web Attack - XSS"
+attempted = 0
+start_ns = 1499346935283859000
+end_ns = 1499348121341704000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [36180, 36182, 36184, 36186, 36188, 36190]
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "Web Attack - XSS"
+attempted = 2
+start_ns = 1499346935283859000
+end_ns = 1499348121341704000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [36180, 36182, 36184, 36186, 36188, 36190]
+fwd_payload_bytes = { min = 1 }
+fwd_packets = { max = 149 }
+
+# Thursday: Web Attack - SQL Injection
+
+[[rule]]
+label = "Web Attack - SQL Injection"
+attempted = 2
+start_ns = 1499348127852814000
+end_ns = 1499348145720612000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+src_ports = [36180, 36182, 36184, 36186, 36188]
+dst_ports = [80]
+
+[[rule]]
+label = "Web Attack - SQL Injection"
+start_ns = 1499348145732950000
+end_ns = 1499348575320284000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+not_src_ports = [36180, 36182, 36184, 36186, 36188]
+
+[[rule]]
+label = "Web Attack - SQL Injection"
+attempted = 0
+start_ns = 1499348127852814000
+end_ns = 1499348145720612000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+dst_ports = [80]
+fwd_payload_bytes = { max = 0 }
+
+# Thursday: Infiltration, Dropbox download
+
+[[rule]]
+label = "Infiltration"
+start_ns = 1499361542547210000
+end_ns = 1499366769364731000
+src = ["192.168.10.8"]
+dst = ["205.174.165.73"]
+
+[[rule]]
+label = "Infiltration"
+attempted = 0
+start_ns = 1499361542547210000
+end_ns = 1499366769364731000
+src = ["192.168.10.8"]
+dst = ["205.174.165.73"]
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "Infiltration"
+attempted = 2
+start_ns = 1499361228830533000
+end_ns = 1499361301251276000
+src = ["192.168.10.9"]
+dst = ["205.174.165.73"]
+
+# Thursday: Infiltration, Cool disk on the Mac
+
+[[rule]]
+label = "Infiltration"
+start_ns = 1499363616453990000
+end_ns = 1499371339347892000
+src = ["192.168.10.25"]
+dst = ["205.174.165.73"]
+
+[[rule]]
+label = "Infiltration"
+attempted = 0
+start_ns = 1499363616453990000
+end_ns = 1499371339347892000
+src = ["192.168.10.25"]
+dst = ["205.174.165.73"]
+fwd_payload_bytes = { max = 0 }
+
+# Thursday: Infiltration, port scans
+
+[[rule]]
+label = "Infiltration - Portscan"
+start_ns = 1499360431706755000
+end_ns = 1499360445728887000
+src = ["172.16.0.1"]
+dst = ["192.168.10.51"]
+src_ports = [50122, 50133]
+
+[[rule]]
+label = "Infiltration - Portscan"
+start_ns = 1499362410884008000
+end_ns = 1499362444285175000
+src = ["192.168.10.8"]
+dst = ["192.168.10.5"]
+
+[[rule]]
+label = "Infiltration - Portscan"
+start_ns = 1499364314425162000
+end_ns = 1499366764331875000
+src = ["192.168.10.8"]
+dst = [
+    "192.168.10.5", "192.168.10.9", "192.168.10.12", "192.168.10.14", "192.168.10.15",
+    "192.168.10.16", "192.168.10.17", "192.168.10.19", "192.168.10.25", "192.168.10.50",
+    "192.168.10.51",
+]
+
+[[rule]]
+label = "BENIGN"
+start_ns = 1499364314425162000
+end_ns = 1499366764331875000
+src = ["192.168.10.8"]
+dst = ["192.168.10.50"]
+fwd_payload_bytes = { min = 176, max = 176 }
+
+[[rule]]
+label = "BENIGN"
+start_ns = 1499364314425162000
+end_ns = 1499366764331875000
+src = ["192.168.10.8"]
+dst = ["192.168.10.50"]
+fwd_payload_bytes = { min = 20514, max = 20514 }
+
+# Friday: port scans
+
+[[rule]]
+label = "Portscan"
+start_ns = 1499446532117090000
+end_ns = 1499447948582083000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+
+[[rule]]
+label = "Portscan"
+start_ns = 1499449905450532000
+end_ns = 1499451841699238000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+
+# Friday: botnet
+
+[[rule]]
+label = "Botnet"
+start_ns = 1499432653990571000
+end_ns = 1499436122903736000
+src = ["192.168.10.15", "192.168.10.9", "192.168.10.14", "192.168.10.5", "192.168.10.8"]
+dst = ["205.174.165.73"]
+
+[[rule]]
+label = "Botnet"
+attempted = 0
+start_ns = 1499432653990571000
+end_ns = 1499436122903736000
+src = ["192.168.10.15", "192.168.10.9", "192.168.10.14", "192.168.10.5", "192.168.10.8"]
+dst = ["205.174.165.73"]
+fwd_payload_bytes = { max = 0 }
+
+[[rule]]
+label = "Botnet"
+attempted = 1
+start_ns = 1499436180000000000
+end_ns = 1499457684606663000
+src = ["192.168.10.15", "192.168.10.9", "192.168.10.14", "192.168.10.5", "192.168.10.8"]
+dst = ["205.174.165.73"]
+
+# Friday: DDoS
+
+[[rule]]
+label = "DDoS"
+start_ns = 1499453791796937000
+end_ns = 1499454972216560000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+
+[[rule]]
+label = "DDoS"
+attempted = 0
+start_ns = 1499453791796937000
+end_ns = 1499454972216560000
+src = ["172.16.0.1"]
+dst = ["192.168.10.50"]
+fwd_payload_bytes = { max = 0 }
