@@ -1,7 +1,51 @@
+# Python
 __pycache__/
 *.pyc
 .venv/
 venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Derived output. Regenerable, never committed.
+runs/
+
+# Captures and datasets are never committed. Keep them outside the repository
+# and refer to them by SHA-256.
+data/*
+!data/.gitkeep
+evidence/
+*.pcap
+*.pcapng
+*.cap
+*.raw
+*.mem
+*.vmem
+*.dmp
+*.E01
+*.dd
+*.img
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.parquet
+
+# Secrets
+.env
+*.key
+*.pem
+*.p12
+
+# OS and editor noise
 .DS_Store
+Thumbs.db
+desktop.ini
+*.swp
 .vscode/
 .idea/
