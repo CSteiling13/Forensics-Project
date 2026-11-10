@@ -44,7 +44,26 @@ ntad --version
 
 The examples below use `uv run ntad`; with the pip setup, type `ntad`.
 
-## Running it
+## Try it
+
+Two small captures are included, so the tool can be run straight after setup. It takes a few seconds.
+
+```bash
+uv run ntad flows data/demo-baseline.pcap -o baseline-flows.csv
+uv run ntad investigate data/demo-suspect.pcap --baseline baseline-flows.csv -o case/
+```
+
+The second command prints a summary (3,744 flows, 1,298 alerts, 17 incidents) and writes `case/report.md`. Open it and look at:
+
+- **Section 4, the incident table.** The first row is host 10.20.0.66 with 1,274 alerted flows and two patterns: many ports on one host, and many connections to one service. That is a scan of 1,024 ports on the server 10.20.0.10, followed by 250 SSH logins to it. The row for 10.20.0.27 carries the pattern large total volume: one upload of 120 MB to an outside address.
+- **Section 5, the detail for incident 1.** When it started and ended, what it contacted, which features of its flows were unusual and how rare each is in the baseline, and two Wireshark filters. Open `data/demo-suspect.pcap` in Wireshark and paste the filter under "All packets of this host": it selects the 7,552 packets of the incident.
+- **Section 6**, what the report cannot show.
+
+The other rows are ordinary workstations with a handful of unusual flows each. They are in the report because unusual is not the same as malicious, and the tool does not pretend otherwise.
+
+Both captures are synthetic. `data/make_demo_captures.py` builds them from a fixed seed: ten minutes of invented office traffic each, with the scan, the logins and the upload planted in the second one. They show what the tool produces; they say nothing about how well it detects real attacks. For that, see Evaluation below.
+
+## Running it on your own captures
 
 You need two captures: one of normal traffic for the baseline, and the one to examine.
 
@@ -89,7 +108,7 @@ Every command has `--help`. A bad input gives a one-line error and a non-zero ex
 | `src/ntad/` | The tool. One module per stage: `integrity`, `capture`, `flows`, `features`, `detectors/`, `alerts`, `narrative`, `evaluation/`, `pipeline`, `cli` |
 | `tests/` | Unit and end-to-end tests. Captures used by tests are built in code |
 | `docs/` | The written report and the presentation slides |
-| `data/` | Sample data for the demonstration. Captures themselves are kept out of the repository |
+| `data/` | Two synthetic demonstration captures and the script that builds them. Real captures are kept out of the repository |
 
 ## How it works
 

@@ -14,11 +14,12 @@ build/
 
 # Derived output. Regenerable, never committed.
 runs/
+case/
+baseline-flows.csv
 
 # Captures and datasets are never committed. Keep them outside the repository
-# and refer to them by SHA-256.
+# and refer to them by SHA-256. The exceptions are listed after the patterns.
 data/*
-!data/.gitkeep
 evidence/
 *.pcap
 *.pcapng
@@ -35,6 +36,11 @@ evidence/
 *.tar
 *.tar.gz
 *.parquet
+
+# The synthetic demonstration captures and the script that builds them.
+!data/make_demo_captures.py
+!data/demo-baseline.pcap
+!data/demo-suspect.pcap
 
 # Secrets
 .env
