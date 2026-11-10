@@ -106,7 +106,7 @@ Every command has `--help`. A bad input gives a one-line error and a non-zero ex
 |---|---|
 | `src/ntad/` | The tool. One module per stage: `integrity`, `capture`, `flows`, `features`, `detectors/`, `alerts`, `narrative`, `evaluation/`, `pipeline`, `cli`, plus `contracts` (record types shared by all stages) and `registry` (the detector interface) |
 | `tests/` | Unit and end-to-end tests. Captures used by tests are built in code |
-| `docs/` | For the written report and the presentation slides |
+| `docs/` | The check of flow extraction against tshark. The written report and the slides go here |
 | `data/` | Two synthetic demonstration captures and the script that builds them. Real captures are kept out of the repository |
 
 ## How it works
@@ -116,6 +116,8 @@ Every command has `--help`. A bad input gives a one-line error and a non-zero ex
 `ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
 
 A TCP flow idles out after 300 s, UDP and other protocols after 60 s, any flow is cut after 1800 s, and a closed TCP connection stops collecting packets 5 s after its FIN exchange or reset. Packets that cannot be placed in a flow are counted by reason in the summary. The capture must be in time order to within a second; one that is not is refused, and can be sorted into a copy with `reordercap`. The output is written to a temporary file and renamed, and the command refuses to write over the capture.
+
+The packet accounting was checked against tshark: on the whole Friday capture of CIC-IDS2017, 397,137 of 397,139 conversations have identical packet and byte counts in both tools, and the two that differ are explained. See [docs/flow-validation.md](docs/flow-validation.md).
 
 ### Incidents and the case report
 
