@@ -323,6 +323,23 @@ def test_evaluate_failures_leave_no_report(
     assert "error: 1 test flows have no label" in capsys.readouterr().err
     assert evaluate(flows, tmp_path / "report.json") == 1
     assert "error: not a label CSV" in capsys.readouterr().err
-    assert evaluate(labels, labels) == 1
-    assert "refusing to write the report over an input" in capsys.readouterr().err
+    for taken in (labels, flows):
+        assert evaluate(labels, taken) == 1
+        assert "refusing to write the report over an input" in capsys.readouterr().err
+    assert evaluate(capture, tmp_path / "report.json") == 1
+    assert "error:" in capsys.readouterr().err
+    huge = tmp_path / "huge.csv"
+    huge.write_text("flow_id,label,attempted\n" + "x" * 200_000 + ",BENIGN,\n", encoding="utf-8")
+    assert evaluate(huge, tmp_path / "report.json") == 1
+    assert "error: field larger than field limit" in capsys.readouterr().err
+    huge.unlink()
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    own = tmp_path / "own.csv"
+    assert main(["label", str(flows), "--dataset", "cicids2017", "-o", str(own)]) == 0
+    capsys.readouterr()
+    assert evaluate(own, folder) == 1
+    assert "error:" in capsys.readouterr().err
+    folder.rmdir()
+    own.unlink()
     assert sorted(p.name for p in tmp_path.iterdir()) == before

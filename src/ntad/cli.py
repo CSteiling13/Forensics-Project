@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from collections.abc import Iterator, Sequence
@@ -32,6 +33,20 @@ from ntad.features import FEATURE_SETS, FeatureError, build_features, write_feat
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.registry import DETECTORS
+
+# Everything a bad input file or argument can raise. Reported as one line, not a traceback.
+_INPUT_ERRORS = (
+    OSError,
+    UnicodeError,
+    csv.Error,
+    IntegrityError,
+    CaptureError,
+    FlowError,
+    FeatureError,
+    LabelError,
+    DetectorError,
+    EvaluationError,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -91,10 +106,10 @@ def _replacing(output: Path) -> Iterator[TextIO]:
     try:
         with handle:
             yield handle
+        partial.replace(output)
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
-    partial.replace(output)
 
 
 def _extract_flows(capture: Path, output: Path) -> dict[str, object]:
@@ -162,42 +177,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "hash":
         try:
             records = [asdict(register_evidence(path)) for path in args.files]
-        except IntegrityError as exc:
+        except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(records, indent=2, sort_keys=True))
     elif args.command == "flows":
         try:
             summary = _extract_flows(args.capture, args.output)
-        except (OSError, IntegrityError, CaptureError, FlowError) as exc:
+        except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))
     elif args.command == "label":
         try:
             summary = _label_flows(args.flows, args.dataset, args.output)
-        except (OSError, FlowError, LabelError) as exc:
+        except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))
     elif args.command == "features":
         try:
             summary = _compute_features(args.flows, args.feature_set, args.output)
-        except (OSError, FlowError, FeatureError) as exc:
+        except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))
     elif args.command == "evaluate":
         try:
             report = _evaluate(args)
-        except (
-            OSError,
-            FlowError,
-            FeatureError,
-            LabelError,
-            DetectorError,
-            EvaluationError,
-        ) as exc:
+        except _INPUT_ERRORS as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(report["metrics"], indent=2, sort_keys=True))

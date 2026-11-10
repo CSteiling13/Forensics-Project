@@ -413,6 +413,7 @@ def test_labels_read_back_from_csv() -> None:
         ("flow_id,label,attempted\n,Scan,\n", "line 2: expected"),
         ("flow_id,label,attempted\nabc,,\n", "line 2: expected"),
         ("flow_id,label,attempted\nabc,Scan,yes\n", "line 2: attempted is not a number: 'yes'"),
+        ("flow_id,label,attempted\nabc,Scan,\nabc,BENIGN,\n", "line 3: flow abc is labelled twice"),
     ],
 )
 def test_damaged_label_csv_is_rejected(text: str, message: str) -> None:

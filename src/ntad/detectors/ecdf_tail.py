@@ -1,8 +1,11 @@
 """Baseline detector: how far into the tails of the training data a flow lies.
 
 Each feature is judged on its own against the empirical distribution of the training
-flows, and the per-feature results are averaged. ECOD (Li et al., 2022) scores by empirical
-tail probabilities per feature in the same way; this version always uses the smaller tail.
+flows, and the per-feature results are averaged. ECOD (Li et al., 2022) also scores by
+per-feature empirical tail probabilities; it sums them and chooses the tail differently.
+
+Features are treated as independent, so a group of correlated features counts several
+times, and one extreme feature among many ordinary ones is diluted by the average.
 """
 
 from __future__ import annotations
@@ -51,5 +54,5 @@ class EcdfTailDetector:
         return out
 
     def score(self, features: FeatureMatrix) -> Scores:
-        """Mean surprise over features. 0 is the most common value of every feature."""
+        """Mean surprise over features. Higher is rarer."""
         return np.asarray(self.surprise(features).mean(axis=1), dtype=np.float64)

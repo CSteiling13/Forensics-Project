@@ -190,9 +190,13 @@ def read_labels_csv(source: TextIO) -> Iterator[tuple[str, str, int | None]]:
     reader = csv.reader(source)
     if tuple(next(reader, ())) != LABEL_COLUMNS:
         raise LabelError("not a label CSV: the header does not match")
+    seen: set[str] = set()
     for row in reader:
         if len(row) != len(LABEL_COLUMNS) or not row[0] or not row[1]:
             raise LabelError(f"label CSV line {reader.line_num}: expected flow_id,label,attempted")
+        if row[0] in seen:
+            raise LabelError(f"label CSV line {reader.line_num}: flow {row[0]} is labelled twice")
+        seen.add(row[0])
         try:
             yield row[0], row[1], int(row[2]) if row[2] else None
         except ValueError:

@@ -53,12 +53,12 @@ Limits of the features:
 `ntad evaluate` fits a detector on one capture's flows, scores another's, and writes a JSON report. The protocol:
 
 - The detector is fitted on the training flows only, which are taken to be benign. With CIC-IDS2017 that is Monday.
-- An alert is a score above a threshold, and the threshold is a quantile of the training scores: with `--fpr 0.01`, the score that 1% of training flows exceed. The test flows have no say in it, and the report shows the share of benign test flows that alert, which can differ from the target.
+- An alert is a score above a threshold, and the threshold is a quantile of the training scores: with `--fpr 0.01`, the score that 1% of training flows exceed. The test flows have no say in it, and the report shows the share of benign test flows that alert, which can differ from the target. The threshold is set on the same flows the detector was fitted on, which is reliable for a full capture and optimistic for a few hundred flows.
 - Per attack label the report gives the share of its flows that alert, and the ROC-AUC of that label against benign flows. Overall it gives average precision and ROC-AUC.
 - Flows labelled as attempted attacks are counted apart and left out of every other number.
-- Each seed is a separate fit. The report gives the mean and the population standard deviation over seeds, and names the evidence hashes of the flows it used. The same inputs and seeds give the same file.
+- Each seed is a separate fit. The report gives the mean and the sample standard deviation over seeds (none for a single seed), and names the evidence hashes of the flows it used. The spread reflects the detector's randomness only. The same inputs and seeds give the same file.
 
-Average precision depends on how common attacks are in the test capture, so it cannot be compared between days.
+Average precision and precision depend on how common attacks are in the test capture, so they cannot be compared between days. Recall per label at the threshold is the number to read first: a high ROC-AUC can go with no alerts at all.
 
 ## Dataset and ground truth
 
