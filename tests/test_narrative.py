@@ -188,11 +188,12 @@ def test_ipv6_incident_filter_and_other_protocol_names() -> None:
     (incident,) = group_incidents(alerts, "run1")
     assert incident.display_filter.startswith("ipv6.addr == 2001:db8::1 && ")
     assert [name for name, _ in incident.top_services] == [
-        "2001:db8::2 icmp/0",
-        "2001:db8::2 icmpv6/0",
-        "2001:db8::2 ip-proto-47/0",
+        "2001:db8::2 icmp",
+        "2001:db8::2 icmpv6",
+        "2001:db8::2 ip-proto-47",
         "2001:db8::2 sctp/9",
     ]
+    assert (incident.ports, incident.responders) == (1, 1)
 
 
 def test_no_alerts_no_incidents() -> None:
@@ -274,7 +275,7 @@ def test_report_states_the_case_with_ids() -> None:
         "- Detector `ecdf_tail` on feature set `flow_context`, fitted on the baseline",
         "above 2.25, the score that 1.00% of baseline flows exceed",
         "start no more than 300 s apart",
-        "a large total volume is 100.0 MB or more, both directions",
+        "a large total volume is 100.0 MiB or more, both directions",
         "152 of 1,000 flows were alerted (15.2%), in 2 incidents.",
         f"| 1 | `{scan_incident.incident_id}` | {SCANNER} | 2017-07-07 17:51:45 | 2.5 s | 151 |"
         " 1 | 150 | many ports on one host |",
@@ -282,7 +283,7 @@ def test_report_states_the_case_with_ids() -> None:
         " 11 min 40 s | 1 | 1 | 1 | large total volume |",
         f"### 1. Incident `{scan_incident.incident_id}`: {SCANNER}",
         "- **Contacted:** 1 host on 150 distinct ports",
-        "- **Volume:** 1 alerted flow, 3 packets, 200.0 MB",
+        "- **Volume:** 1 alerted flow, 3 packets, 200.0 MiB",
         "- **Direction uncertain:** 1 alerted flow began without a SYN from this host",
         f"- **Its alerts:** lines of `alerts.jsonl` with `src_ip` {SCANNER} and `ts_start_ns`"
         f" from {T0} to {T0 + 1_490_000_000}",
@@ -316,12 +317,12 @@ def test_report_details_only_the_ten_largest_incidents() -> None:
     assert "1 smaller incident with 1 alert are in" in eleven
 
 
-def test_report_without_incidents_has_no_empty_tables() -> None:
+def test_report_without_incidents_says_none() -> None:
     report = render_report(case_of([], 0, skipped={}))
     assert "0 of 1,000 flows were alerted (0.0%), in 0 incidents." in report
     assert "not examined: none." in report
-    assert "## 4. Incidents" not in report
-    assert "## 5. Incident detail" not in report
+    assert "## 4. Incidents\n\nNone.\n\n## 5. Incident detail\n\nNone.\n\n## 6." in report
+    assert "| # | Incident |" not in report
     assert "## 6. What this report cannot show" in report
 
 
@@ -333,6 +334,6 @@ def test_durations_and_sizes_read_naturally() -> None:
     assert "(2 h 05 min)" in lasted(2 * 3600 + 5 * 60 + 9)
     assert "(59.9 s)" in lasted(59.94)
     assert "(1 min 00 s)" in lasted(59.96)
-    assert ", 1.4 kB" in lasted(1)
+    assert ", 1.4 KiB" in lasted(1)
     assert ", 20 B" in lasted(1, size=10)
-    assert ", 1.5 GB" in lasted(1, size=3 * 1024**3 // 4)
+    assert ", 1.5 GiB" in lasted(1, size=3 * 1024**3 // 4)

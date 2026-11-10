@@ -10,7 +10,8 @@ import pytest
 PACKAGE = "ntad"
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "src" / PACKAGE
 
-# A module may import only modules that come before it.
+# A module may import only modules that come before it. config, manifest and llm do not
+# exist yet: their places are reserved so the rules below already hold when they do.
 IMPORT_ORDER = (
     "contracts",
     "integrity",

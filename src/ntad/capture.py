@@ -11,8 +11,10 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import BinaryIO
 
+ICMP = 1
 TCP = 6
 UDP = 17
+ICMPV6 = 58
 SCTP = 132
 
 # ts_ns, src, sport, dst, dport, proto, ip_len, payload_len, tcp_flags
@@ -86,6 +88,8 @@ def _decode_ip(
         src, dst = buf[off + 12 : off + 16], buf[off + 16 : off + 20]
         transport = off + header_len
         more = frag & 0x2000
+        # An IPv4 identification is unique only per source, destination and protocol,
+        # so the protocol is part of the key that ties fragments together.
         if frag & 0x1FFF:
             key = (src, dst, proto << 16 | ident)
             return _later_fragment(ts_ns, fragments, key, ip_len, ip_len - header_len, not more)
@@ -113,6 +117,8 @@ def _decode_ip(
                     fragment_key = key
                 proto = buf[transport - 8]
                 continue
+            # The authentication header gives its length in 4-byte words minus 2 (RFC 4302),
+            # the other extension headers in 8-byte units minus 1 (RFC 8200).
             if proto == _IP6_AUTH:
                 size = (buf[transport + 1] + 2) * 4
             else:

@@ -211,10 +211,11 @@ def test_features_writes_one_row_per_flow(
 
     summary = json.loads(capsys.readouterr().out)
     assert (summary["output"], summary["flows"]) == (str(features), 2)
-    assert summary["features"][0] == "log_duration_ms"
-    assert summary["features"][-1] == "log_service_flows"
+    names = [name for name, _ in summary["features"]]
+    assert (names[0], names[-1]) == ("log_duration_ms", "log_service_flows")
+    assert summary["features"][0][1] == "first to last packet, milliseconds"
     rows = features.read_text(encoding="utf-8").splitlines()
-    assert rows[0].split(",") == ["flow_id", *summary["features"]]
+    assert rows[0].split(",") == ["flow_id", *names]
     flow_ids = [line.split(",")[0] for line in flows.read_text(encoding="utf-8").splitlines()]
     assert [row.split(",")[0] for row in rows] == flow_ids
     first = features.read_bytes()
@@ -229,7 +230,7 @@ def test_features_failures_leave_no_output(
     not_flows.write_text("a,b\n", encoding="utf-8")
 
     assert main(["features", str(not_flows), "--set", "flow", "-o", str(tmp_path / "f.csv")]) == 1
-    assert "error: not a flow CSV" in capsys.readouterr().err
+    assert f"error: {not_flows}: not a flow CSV" in capsys.readouterr().err
     assert main(["features", str(not_flows), "--set", "flow", "-o", str(not_flows)]) == 1
     assert "refusing to write the features over the flows" in capsys.readouterr().err
 
@@ -267,7 +268,7 @@ def test_evaluate_writes_a_repeatable_report(
         "--seeds",
         "1",
         "2",
-        "--fpr",
+        "--share",
         "0.05",
         "-o",
         str(report),
@@ -282,7 +283,7 @@ def test_evaluate_writes_a_repeatable_report(
     assert written["test"]["by_label"]["FTP-Patator"] == {"flows": 1, "attempted": 0}
     assert written["test"]["evidence_sha256"] == [sha256_file(capture)]
     assert written["metrics"]["roc_auc"]["mean"] == 1.0
-    assert list(written["metrics"]["at_false_positive_rate"]) == ["0.05"]
+    assert list(written["metrics"]["at_alert_share"]) == ["0.05"]
     first = report.read_bytes()
     assert main(args) == 0
     assert report.read_bytes() == first
@@ -322,7 +323,7 @@ def test_evaluate_failures_leave_no_report(
     assert evaluate(labels, tmp_path / "report.json") == 1
     assert "error: 1 test flows have no label" in capsys.readouterr().err
     assert evaluate(flows, tmp_path / "report.json") == 1
-    assert "error: not a label CSV" in capsys.readouterr().err
+    assert f"error: {flows}: not a label CSV" in capsys.readouterr().err
     for taken in (labels, flows):
         assert evaluate(labels, taken) == 1
         assert "refusing to write the report over an input" in capsys.readouterr().err
@@ -358,7 +359,7 @@ def test_alerts_writes_ranked_json_lines(
     assert main(["flows", str(train), "-o", str(train_flows)]) == 0
     assert main(["flows", str(capture), "-o", str(flows)]) == 0
     capsys.readouterr()
-    args = ["alerts", str(flows), "--train-flows", str(train_flows), "--detector", "ecdf_tail"]
+    args = ["alerts", str(flows), "--baseline", str(train_flows), "--detector", "ecdf_tail"]
     args += ["--set", "flow", "-o", str(alerts)]
 
     assert main(args) == 0
@@ -397,12 +398,12 @@ def test_alerts_failures_leave_inputs_alone(
     before = flows.read_bytes()
 
     def alerts(*extra: str, output: Path = tmp_path / "alerts.jsonl") -> int:
-        base = ["alerts", str(flows), "--train-flows", str(flows), "--detector", "ecdf_tail"]
+        base = ["alerts", str(flows), "--baseline", str(flows), "--detector", "ecdf_tail"]
         return main([*base, "--set", "flow", "-o", str(output), *extra])
 
     other = tmp_path / "train.csv"
     other.write_bytes(before)
-    base = ["alerts", str(flows), "--train-flows", str(other), "--detector", "ecdf_tail"]
+    base = ["alerts", str(flows), "--baseline", str(other), "--detector", "ecdf_tail"]
     for taken in (flows, other):
         assert main([*base, "--set", "flow", "-o", str(taken)]) == 1
         assert "refusing to write the alerts over an input" in capsys.readouterr().err

@@ -7,8 +7,9 @@ import ipaddress
 from dataclasses import dataclass
 from functools import lru_cache
 
-# Bump when a record changes in a way that breaks stored output.
+# Part of every flow ID: changing it changes all of them.
 SCHEMA_VERSION = 1
+NS_PER_S = 10**9
 
 
 class ContractError(ValueError):
@@ -159,7 +160,7 @@ class Alert:
     method: str  # registered detector name
     score: float  # higher is more anomalous
     rank: int  # 1 is the most anomalous flow for this method in the run
-    top_features: tuple[str, ...]  # most important first
+    top_features: tuple[str, ...]  # furthest into the tails of the baseline flows first
     display_filter: str  # Wireshark filter selecting this flow's packets
 
     def __post_init__(self) -> None:

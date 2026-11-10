@@ -14,14 +14,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ntad.alerts import RaisedAlert, epoch_text, utc_text
-from ntad.capture import SCTP, TCP, UDP
-from ntad.contracts import EvidenceFile
+from ntad.capture import ICMP, ICMPV6, SCTP, TCP, UDP
+from ntad.contracts import NS_PER_S, EvidenceFile
 from ntad.integrity import sha256_bytes
 
 # Two alerts of a host belong to one incident when their flows start no further apart.
 MERGE_GAP_S = 300
-_NS_PER_S = 10**9
-_PROTOCOLS = {1: "icmp", TCP: "tcp", UDP: "udp", 58: "icmpv6", SCTP: "sctp"}
+_PROTOCOLS = {ICMP: "icmp", TCP: "tcp", UDP: "udp", ICMPV6: "icmpv6", SCTP: "sctp"}
+_PORT_PROTOCOLS = (TCP, UDP, SCTP)
 _LISTED = 5  # hosts, services and features named per incident
 _EXAMPLES = 3
 _DETAILED = 10  # incidents the report describes in full
@@ -30,7 +30,7 @@ _DETAILED = 10  # incidents the report describes in full
 PORT_SCAN_PORTS = 100  # distinct ports on one responder
 HOST_SWEEP_HOSTS = 20  # distinct responders
 REPEATED_CONNECTIONS = 100  # alerts to one service
-LARGE_VOLUME_BYTES = 100 * 1024 * 1024  # both directions, all alerted flows
+LARGE_VOLUME_BYTES = 100 * 1024 * 1024  # 100 MiB, both directions, all alerted flows
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +54,7 @@ class Incident:
     packets: int
     bytes: int
     responders: int  # distinct hosts contacted
-    ports: int  # distinct responder ports
+    ports: int  # distinct responder ports, over the protocols that have ports
     top_responders: tuple[tuple[str, int], ...]  # address and alert count
     top_services: tuple[tuple[str, int], ...]  # "address protocol/port" and alert count
     top_features: tuple[tuple[str, int], ...]  # feature and alerts citing it
@@ -75,6 +75,8 @@ class Incident:
 def _service(alert: RaisedAlert) -> str:
     key = alert.flow.key
     protocol = _PROTOCOLS.get(key.proto, f"ip-proto-{key.proto}")
+    if key.proto not in _PORT_PROTOCOLS:
+        return f"{key.dst_ip} {protocol}"
     return f"{key.dst_ip} {protocol}/{key.dst_port}"
 
 
@@ -132,7 +134,7 @@ def _incident(run_id: str, members: Sequence[RaisedAlert]) -> Incident:
         packets=sum(flow.packets for flow in flows),
         bytes=sum(flow.fwd.bytes + flow.bwd.bytes for flow in flows),
         responders=len(responders),
-        ports=len({flow.key.dst_port for flow in flows}),
+        ports=len({f.key.dst_port for f in flows if f.key.proto in _PORT_PROTOCOLS}),
         top_responders=top(responders),
         top_services=top(Counter(_service(item) for item in members)),
         top_features=top(features),
@@ -143,7 +145,7 @@ def _incident(run_id: str, members: Sequence[RaisedAlert]) -> Incident:
 
 def group_incidents(alerts: Sequence[RaisedAlert], run_id: str) -> list[Incident]:
     """One incident per initiating host and burst of alerts, most alerts first."""
-    gap_ns = MERGE_GAP_S * _NS_PER_S
+    gap_ns = MERGE_GAP_S * NS_PER_S
     ordered = sorted(alerts, key=lambda a: (a.flow.key.src_ip, a.flow.ts_start_ns, a.flow.flow_id))
     incidents = []
     members: list[RaisedAlert] = []
@@ -205,16 +207,16 @@ class Case:
 
 
 def _duration(ns: int) -> str:
-    if ns < 59.95 * _NS_PER_S:  # anything that would print as 60.0 s goes to minutes
-        return f"{ns / _NS_PER_S:.1f} s"
-    seconds = round(ns / _NS_PER_S)
+    if ns < 59.95 * NS_PER_S:  # anything that would print as 60.0 s goes to minutes
+        return f"{ns / NS_PER_S:.1f} s"
+    seconds = round(ns / NS_PER_S)
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)
     return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min {seconds:02d} s"
 
 
 def _size(count: int) -> str:
-    for unit, scale in (("GB", 1024**3), ("MB", 1024**2), ("kB", 1024)):
+    for unit, scale in (("GiB", 1024**3), ("MiB", 1024**2), ("KiB", 1024)):
         if count >= scale:
             return f"{count / scale:.1f} {unit}"
     return f"{count} B"
@@ -266,7 +268,7 @@ def _incident_section(number: int, incident: Incident) -> list[str]:
     ]
     for item in incident.examples:
         reasons = ", ".join(
-            f"{reason.feature} (as extreme in {reason.training_share:.4%} of baseline)"
+            f"{reason.feature} (as extreme in {reason.baseline_share:.4%} of baseline)"
             for reason in item.reasons
         )
         lines.append(
@@ -304,7 +306,7 @@ def render_report(case: Case) -> str:
     settings = case.settings
     incidents = case.incidents
     evidence = case.evidence
-    share = case.alerts / case.flows if case.flows else 0.0
+    share = case.alerts / case.flows
     skipped = ", ".join(f"{count:,} {reason}" for reason, count in sorted(case.skipped.items()))
     lines = [
         f"# Case report, run `{case.run_id}`",
@@ -370,6 +372,8 @@ def render_report(case: Case) -> str:
         lines += ["", "## 5. Incident detail", ""]
         for number, incident in enumerate(detailed, start=1):
             lines += _incident_section(number, incident)
+    else:
+        lines += ["## 4. Incidents", "", "None.", "", "## 5. Incident detail", "", "None.", ""]
     lines += ["## 6. What this report cannot show", ""]
     lines += [f"- {limit}" for limit in _LIMITS]
     lines += [
@@ -378,8 +382,8 @@ def render_report(case: Case) -> str:
         "",
         f"The run ID `{case.run_id}` is a hash of the settings below, which identify the"
         " baseline and the examined flows by evidence hash, flow count and a hash of their"
-        " feature values. The same command on the same files gives the same ID, alerts and"
-        " report.",
+        " feature values. The same command on the same files and machine gives the same ID,"
+        " alerts and report.",
         "",
         "```json",
         json.dumps(settings, indent=2, sort_keys=True),

@@ -1,4 +1,4 @@
-"""Plugin registry and the interface detectors implement."""
+"""Detector registry and the interface detectors implement."""
 
 from __future__ import annotations
 

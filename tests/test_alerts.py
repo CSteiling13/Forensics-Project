@@ -122,11 +122,11 @@ def test_reasons_are_the_rarest_features_first() -> None:
     # flows: with itself, 6 of 10. Size 5 has 5 flows on either side and flag 0 has 4.
     assert [r.feature for r in first] == ["size", "flag"]
     assert first[0].value == 100.0
-    assert first[0].training_share == pytest.approx(1 / 10)
-    assert first[1].training_share == pytest.approx(6 / 10)
+    assert first[0].baseline_share == pytest.approx(1 / 10)
+    assert first[1].baseline_share == pytest.approx(6 / 10)
     assert [r.feature for r in second] == ["constant", "flag"]
-    assert second[0].training_share == pytest.approx(1 / 10)
-    assert second[1].training_share == pytest.approx(5 / 10)
+    assert second[0].baseline_share == pytest.approx(1 / 10)
+    assert second[1].baseline_share == pytest.approx(5 / 10)
 
 
 def test_equally_rare_features_keep_column_order() -> None:
@@ -272,7 +272,7 @@ def test_alerts_file_has_one_json_object_per_alert() -> None:
         "ts_end_ns": END,
         "packets": 5,
         "bytes": 1840,
-        "reasons": [{"feature": "size", "value": 100.0, "training_share": pytest.approx(0.1)}],
+        "reasons": [{"feature": "size", "value": 100.0, "baseline_share": pytest.approx(0.1)}],
         "display_filter": display_filter(flows[0]),
     }
     assert (second["rank"], second["proto"]) == (2, 17)

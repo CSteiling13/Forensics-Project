@@ -115,8 +115,10 @@ def _rule(raw: object, number: int) -> LabelRule:
         raise LabelError(f"{where} is not a table")
     unknown = sorted(set(raw) - _KNOWN)
     missing = [name for name in _REQUIRED if name not in raw]
-    if unknown or missing:
-        raise LabelError(f"{where}: unknown keys {unknown}, missing keys {missing}")
+    if unknown:
+        raise LabelError(f"{where}: unknown keys {unknown}")
+    if missing:
+        raise LabelError(f"{where}: missing keys {missing}")
     label = raw["label"]
     if not isinstance(label, str) or not label:
         raise LabelError(f"{where}: label must be a non-empty string")

@@ -16,13 +16,11 @@ from typing import TextIO
 
 import numpy as np
 
-from ntad.capture import SCTP, TCP, UDP
-from ntad.contracts import DirectionStats, Flow
+from ntad.capture import ICMP, ICMPV6, SCTP, TCP, UDP
+from ntad.contracts import NS_PER_S, DirectionStats, Flow
 from ntad.registry import FeatureMatrix
 
-_ICMP = (1, 58)
 _NS_PER_MS = 10**6
-_NS_PER_S = 10**9
 _SYSTEM_PORTS = 1024  # System Ports are 0 to 1023 (RFC 6335, section 6)
 
 
@@ -46,7 +44,7 @@ def _share(part: int, whole: int) -> float:
 
 
 def _per_second(amount: int, flow: Flow) -> float:
-    return amount * _NS_PER_S / flow.duration_ns if flow.duration_ns else 0.0
+    return amount * NS_PER_S / flow.duration_ns if flow.duration_ns else 0.0
 
 
 def _has_ports(flow: Flow) -> bool:
@@ -152,7 +150,7 @@ _FLOW_FEATURES = (
     ),
     _FlowFeature("is_tcp", "1 for TCP", lambda f: float(f.key.proto == TCP)),
     _FlowFeature("is_udp", "1 for UDP", lambda f: float(f.key.proto == UDP)),
-    _FlowFeature("is_icmp", "1 for ICMP or ICMPv6", lambda f: float(f.key.proto in _ICMP)),
+    _FlowFeature("is_icmp", "1 for ICMP or ICMPv6", lambda f: float(f.key.proto in (ICMP, ICMPV6))),
     _FlowFeature("no_reply", "1 if the responder sent nothing", lambda f: float(not f.bwd.packets)),
     _FlowFeature(
         "tcp_without_syn",
@@ -250,6 +248,7 @@ def _context_rows(flows: Sequence[Flow], window_ns: int) -> list[list[float]]:
         flow = flows[index]
         key = flow.key
         service = (key.dst_ip, key.dst_port, key.proto)
+        # The window is (start - window, start]: a flow exactly one window old is out.
         while recent and recent[0].ts_start_ns <= flow.ts_start_ns - window_ns:
             old = recent.popleft().key
             by_src_port.remove(old.src_ip, old.dst_port)
@@ -286,13 +285,13 @@ def build_features(
 ) -> FeatureTable:
     """Rows are in the order of `flows`. Context features need every flow of the capture."""
     names = _names(feature_set)
-    if not math.isfinite(context_window_s) or context_window_s * _NS_PER_S < 1:
+    if not math.isfinite(context_window_s) or context_window_s * NS_PER_S < 1:
         raise FeatureError(f"context_window_s must be at least 1 ns, got {context_window_s}")
     if len({flow.flow_id for flow in flows}) != len(flows):
         raise FeatureError("flows repeat a flow ID")
     rows = [_flow_row(flow) for flow in flows]
     if len(names) > len(_FLOW_FEATURES):
-        context = _context_rows(flows, round(context_window_s * _NS_PER_S))
+        context = _context_rows(flows, round(context_window_s * NS_PER_S))
         rows = [row + extra for row, extra in zip(rows, context, strict=True)]
     matrix = np.array(rows, dtype=np.float64).reshape(len(flows), len(names))
     return FeatureTable(tuple(flow.flow_id for flow in flows), names, matrix)

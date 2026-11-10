@@ -28,7 +28,7 @@ uv run mypy
 uv run pytest
 ```
 
-All four must pass. The tests include coverage (at least 90%) and `tests/test_architecture.py`, which fails if code is in the wrong module. If a check fails, fix the change, not the check.
+All four checks must pass. The tests include coverage (at least 90%) and `tests/test_architecture.py`, which fails if code is in the wrong module. If a check fails, fix the change, not the check.
 
 ## Pull requests
 

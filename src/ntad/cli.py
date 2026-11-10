@@ -19,7 +19,7 @@ from ntad.capture import CaptureError
 from ntad.contracts import Flow
 from ntad.detectors.base import DetectorError
 from ntad.evaluation.experiment import (
-    DEFAULT_FALSE_POSITIVE_RATES,
+    DEFAULT_ALERT_SHARES,
     EvaluationError,
     evaluate_flows,
 )
@@ -30,7 +30,13 @@ from ntad.evaluation.labels import (
     read_labels_csv,
     write_labels_csv,
 )
-from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
+from ntad.features import (
+    FEATURE_SETS,
+    FeatureError,
+    build_features,
+    describe_features,
+    write_features_csv,
+)
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.narrative import incident_record, render_report
@@ -55,79 +61,89 @@ _INPUT_ERRORS = (
 )
 
 
+_SET_HELP = "flow: each flow alone. flow_context: plus what its hosts did in the 60 s before"
+_SHARE_HELP = "share of the baseline flows that score above the alert threshold"
+
+
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ntad")
+    parser = argparse.ArgumentParser(
+        prog="ntad",
+        description="Find unusual traffic in a packet capture and trace it back to the packets.",
+    )
     parser.add_argument("--version", action="version", version=f"ntad {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    hash_cmd = commands.add_parser("hash", help="print name, size and SHA-256 of capture files")
-    hash_cmd.add_argument("files", nargs="+", type=Path)
+    def command(name: str, about: str) -> argparse.ArgumentParser:
+        return commands.add_parser(name, help=about, description=about)
 
-    flows_cmd = commands.add_parser("flows", help="extract flows from a capture to CSV")
-    flows_cmd.add_argument("capture", type=Path)
-    flows_cmd.add_argument("-o", "--output", type=Path, required=True)
+    def output(to: argparse.ArgumentParser, what: str) -> None:
+        to.add_argument("-o", "--output", type=Path, required=True, help=what)
 
-    label_cmd = commands.add_parser("label", help="write a ground-truth label for each flow")
-    label_cmd.add_argument("flows", type=Path, help="CSV written by the flows command")
-    label_cmd.add_argument("--dataset", choices=DATASETS, required=True)
-    label_cmd.add_argument("-o", "--output", type=Path, required=True)
+    def detector_and_features(to: argparse.ArgumentParser) -> None:
+        to.add_argument("--detector", choices=DETECTORS.names(), required=True)
+        to.add_argument(
+            "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True, help=_SET_HELP
+        )
 
-    features_cmd = commands.add_parser("features", help="compute a feature row for each flow")
-    features_cmd.add_argument("flows", type=Path, help="CSV written by the flows command")
-    features_cmd.add_argument(
-        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
-    )
-    features_cmd.add_argument("-o", "--output", type=Path, required=True)
+    hash_cmd = command("hash", "print name, size and SHA-256 of capture files")
+    hash_cmd.add_argument("files", nargs="+", type=Path, help="pcap or pcapng files")
 
-    evaluate_cmd = commands.add_parser(
-        "evaluate", help="fit a detector on one capture's flows and score another's against labels"
-    )
-    evaluate_cmd.add_argument("--train-flows", type=Path, required=True, help="flows to fit on")
-    evaluate_cmd.add_argument("--test-flows", type=Path, required=True)
-    evaluate_cmd.add_argument("--test-labels", type=Path, required=True)
-    evaluate_cmd.add_argument("--detector", choices=DETECTORS.names(), required=True)
-    evaluate_cmd.add_argument(
-        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
-    )
-    evaluate_cmd.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
-    evaluate_cmd.add_argument(
-        "--fpr",
-        type=float,
-        nargs="+",
-        default=list(DEFAULT_FALSE_POSITIVE_RATES),
-        help="share of training flows allowed above the alert threshold",
-    )
-    evaluate_cmd.add_argument("-o", "--output", type=Path, required=True)
+    flows_cmd = command("flows", "extract flows from a capture to CSV")
+    flows_cmd.add_argument("capture", type=Path, help="pcap or pcapng file, never modified")
+    output(flows_cmd, "flows CSV to write")
 
-    alerts_cmd = commands.add_parser(
-        "alerts", help="score a capture's flows and write those above the threshold"
+    investigate_cmd = command(
+        "investigate", "capture to flows, alerts, incidents and a case report"
     )
-    alerts_cmd.add_argument("flows", type=Path, help="flows to score")
-    alerts_cmd.add_argument("--train-flows", type=Path, required=True, help="flows to fit on")
-    alerts_cmd.add_argument("--detector", choices=DETECTORS.names(), required=True)
-    alerts_cmd.add_argument(
-        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
-    )
-    alerts_cmd.add_argument("--seed", type=int, default=1)
-    alerts_cmd.add_argument(
-        "--share",
-        type=float,
-        default=DEFAULT_ALERT_SHARE,
-        help="share of training flows that would alert; sets the threshold",
-    )
-    alerts_cmd.add_argument("--limit", type=int, help="write only this many alerts, highest first")
-    alerts_cmd.add_argument("-o", "--output", type=Path, required=True)
-
-    investigate_cmd = commands.add_parser(
-        "investigate", help="capture to flows, alerts, incidents and a case report"
-    )
-    investigate_cmd.add_argument("capture", type=Path)
+    investigate_cmd.add_argument("capture", type=Path, help="pcap or pcapng file to examine")
     investigate_cmd.add_argument(
         "--baseline", type=Path, required=True, help="flows CSV of traffic taken as normal"
     )
-    investigate_cmd.add_argument("-o", "--output", type=Path, required=True, help="case folder")
+    output(investigate_cmd, "case folder to write")
 
-    commands.add_parser("detectors", help="list registered detectors")
+    alerts_cmd = command("alerts", "score flows and write those above the threshold")
+    alerts_cmd.add_argument("flows", type=Path, help="flows CSV to score")
+    alerts_cmd.add_argument(
+        "--baseline", type=Path, required=True, help="flows CSV of traffic taken as normal"
+    )
+    detector_and_features(alerts_cmd)
+    alerts_cmd.add_argument("--seed", type=int, default=1, help="for detectors that use chance")
+    alerts_cmd.add_argument("--share", type=float, default=DEFAULT_ALERT_SHARE, help=_SHARE_HELP)
+    alerts_cmd.add_argument("--limit", type=int, help="write only this many alerts, highest first")
+    output(alerts_cmd, "alerts file to write, one JSON object per line")
+
+    features_cmd = command("features", "write the feature values of each flow, for inspection")
+    features_cmd.add_argument("flows", type=Path, help="flows CSV")
+    features_cmd.add_argument(
+        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True, help=_SET_HELP
+    )
+    output(features_cmd, "features CSV to write")
+
+    label_cmd = command("label", "write a ground-truth label for each flow of a known dataset")
+    label_cmd.add_argument("flows", type=Path, help="flows CSV")
+    label_cmd.add_argument("--dataset", choices=DATASETS, required=True)
+    output(label_cmd, "labels CSV to write")
+
+    evaluate_cmd = command(
+        "evaluate", "fit a detector on one capture's flows and score another's against labels"
+    )
+    evaluate_cmd.add_argument(
+        "--train-flows", type=Path, required=True, help="flows CSV to fit on, taken as normal"
+    )
+    evaluate_cmd.add_argument("--test-flows", type=Path, required=True, help="flows CSV to score")
+    evaluate_cmd.add_argument(
+        "--test-labels", type=Path, required=True, help="labels CSV for the test flows"
+    )
+    detector_and_features(evaluate_cmd)
+    evaluate_cmd.add_argument(
+        "--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5], help="one fit per seed"
+    )
+    evaluate_cmd.add_argument(
+        "--share", type=float, nargs="+", default=list(DEFAULT_ALERT_SHARES), help=_SHARE_HELP
+    )
+    output(evaluate_cmd, "report file to write, JSON")
+
+    command("detectors", "list the detectors")
     return parser
 
 
@@ -171,16 +187,23 @@ def _label_flows(flows: Path, dataset: str, output: Path) -> dict[str, object]:
 def _compute_features(flows: Path, feature_set: str, output: Path) -> dict[str, object]:
     if output.exists() and output.samefile(flows):
         raise FeatureError(f"refusing to write the features over the flows: {output}")
-    with flows.open(encoding="utf-8", newline="") as source:
-        table = build_features(list(read_flows_csv(source)), feature_set)
+    table = build_features(_read_flows(flows), feature_set)
     with _replacing(output) as out:
         write_features_csv(table, out)
-    return {"output": str(output), "flows": len(table.flow_ids), "features": list(table.names)}
+    return {
+        "output": str(output),
+        "flows": len(table.flow_ids),
+        # Name and definition of each column, in file order.
+        "features": [list(pair) for pair in describe_features(feature_set)],
+    }
 
 
 def _read_flows(path: Path) -> list[Flow]:
-    with path.open(encoding="utf-8", newline="") as source:
-        return list(read_flows_csv(source))
+    try:
+        with path.open(encoding="utf-8", newline="") as source:
+            return list(read_flows_csv(source))
+    except FlowError as exc:
+        raise FlowError(f"{path}: {exc}") from exc
 
 
 def _evaluate(args: argparse.Namespace) -> dict[str, object]:
@@ -188,10 +211,11 @@ def _evaluate(args: argparse.Namespace) -> dict[str, object]:
     for source in (args.train_flows, args.test_flows, args.test_labels):
         if output.exists() and output.samefile(source):
             raise EvaluationError(f"refusing to write the report over an input: {output}")
-    with args.test_labels.open(encoding="utf-8", newline="") as source:
-        labels = {
-            flow_id: (label, attempted) for flow_id, label, attempted in read_labels_csv(source)
-        }
+    try:
+        with args.test_labels.open(encoding="utf-8", newline="") as source:
+            labels = {flow_id: (label, tried) for flow_id, label, tried in read_labels_csv(source)}
+    except LabelError as exc:
+        raise LabelError(f"{args.test_labels}: {exc}") from exc
     report = evaluate_flows(
         _read_flows(args.train_flows),
         _read_flows(args.test_flows),
@@ -199,7 +223,7 @@ def _evaluate(args: argparse.Namespace) -> dict[str, object]:
         detector=args.detector,
         feature_set=args.feature_set,
         seeds=args.seeds,
-        false_positive_rates=args.fpr,
+        alert_shares=args.share,
     )
     with _replacing(output) as out:
         out.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
@@ -208,13 +232,13 @@ def _evaluate(args: argparse.Namespace) -> dict[str, object]:
 
 def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
     output: Path = args.output
-    for source in (args.flows, args.train_flows):
+    for source in (args.flows, args.baseline):
         if output.exists() and output.samefile(source):
             raise AlertError(f"refusing to write the alerts over an input: {output}")
     if args.limit is not None and args.limit < 1:
         raise AlertError(f"--limit must be at least 1, got {args.limit}")
     run = detect(
-        _read_flows(args.train_flows),
+        _read_flows(args.baseline),
         _read_flows(args.flows),
         detector=args.detector,
         feature_set=args.feature_set,
