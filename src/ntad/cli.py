@@ -14,7 +14,20 @@ from typing import TextIO
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
 from ntad.capture import CaptureError
-from ntad.evaluation.labels import DATASETS, LabelError, dataset_label_rules, write_labels_csv
+from ntad.contracts import Flow
+from ntad.detectors.base import DetectorError
+from ntad.evaluation.experiment import (
+    DEFAULT_FALSE_POSITIVE_RATES,
+    EvaluationError,
+    evaluate_flows,
+)
+from ntad.evaluation.labels import (
+    DATASETS,
+    LabelError,
+    dataset_label_rules,
+    read_labels_csv,
+    write_labels_csv,
+)
 from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
@@ -44,6 +57,26 @@ def _build_parser() -> argparse.ArgumentParser:
         "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
     )
     features_cmd.add_argument("-o", "--output", type=Path, required=True)
+
+    evaluate_cmd = commands.add_parser(
+        "evaluate", help="fit a detector on one capture's flows and score another's against labels"
+    )
+    evaluate_cmd.add_argument("--train-flows", type=Path, required=True, help="flows to fit on")
+    evaluate_cmd.add_argument("--test-flows", type=Path, required=True)
+    evaluate_cmd.add_argument("--test-labels", type=Path, required=True)
+    evaluate_cmd.add_argument("--detector", choices=DETECTORS.names(), required=True)
+    evaluate_cmd.add_argument(
+        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
+    )
+    evaluate_cmd.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
+    evaluate_cmd.add_argument(
+        "--fpr",
+        type=float,
+        nargs="+",
+        default=list(DEFAULT_FALSE_POSITIVE_RATES),
+        help="share of training flows allowed above the alert threshold",
+    )
+    evaluate_cmd.add_argument("-o", "--output", type=Path, required=True)
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
@@ -96,6 +129,34 @@ def _compute_features(flows: Path, feature_set: str, output: Path) -> dict[str, 
     return {"output": str(output), "flows": len(table.flow_ids), "features": list(table.names)}
 
 
+def _read_flows(path: Path) -> list[Flow]:
+    with path.open(encoding="utf-8", newline="") as source:
+        return list(read_flows_csv(source))
+
+
+def _evaluate(args: argparse.Namespace) -> dict[str, object]:
+    output: Path = args.output
+    for source in (args.train_flows, args.test_flows, args.test_labels):
+        if output.exists() and output.samefile(source):
+            raise EvaluationError(f"refusing to write the report over an input: {output}")
+    with args.test_labels.open(encoding="utf-8", newline="") as source:
+        labels = {
+            flow_id: (label, attempted) for flow_id, label, attempted in read_labels_csv(source)
+        }
+    report = evaluate_flows(
+        _read_flows(args.train_flows),
+        _read_flows(args.test_flows),
+        labels,
+        detector=args.detector,
+        feature_set=args.feature_set,
+        seeds=args.seeds,
+        false_positive_rates=args.fpr,
+    )
+    with _replacing(output) as out:
+        out.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    return report
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
@@ -126,6 +187,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))
+    elif args.command == "evaluate":
+        try:
+            report = _evaluate(args)
+        except (
+            OSError,
+            FlowError,
+            FeatureError,
+            LabelError,
+            DetectorError,
+            EvaluationError,
+        ) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report["metrics"], indent=2, sort_keys=True))
     else:
         for name in DETECTORS.names():
             print(name)

@@ -6,7 +6,7 @@ import csv
 import ipaddress
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from typing import TextIO
@@ -183,3 +183,19 @@ def write_labels_csv(
         writer.writerow([flow.flow_id, label, "" if attempted is None else attempted])
         counts[label if attempted is None else f"{label} (attempted)"] += 1
     return counts
+
+
+def read_labels_csv(source: TextIO) -> Iterator[tuple[str, str, int | None]]:
+    """Flow ID, label and attempted category from what write_labels_csv wrote."""
+    reader = csv.reader(source)
+    if tuple(next(reader, ())) != LABEL_COLUMNS:
+        raise LabelError("not a label CSV: the header does not match")
+    for row in reader:
+        if len(row) != len(LABEL_COLUMNS) or not row[0] or not row[1]:
+            raise LabelError(f"label CSV line {reader.line_num}: expected flow_id,label,attempted")
+        try:
+            yield row[0], row[1], int(row[2]) if row[2] else None
+        except ValueError:
+            raise LabelError(
+                f"label CSV line {reader.line_num}: attempted is not a number: {row[2]!r}"
+            ) from None

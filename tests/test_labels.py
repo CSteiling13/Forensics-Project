@@ -12,6 +12,7 @@ from ntad.evaluation.labels import (
     dataset_label_rules,
     label_flow,
     parse_label_rules,
+    read_labels_csv,
     write_labels_csv,
 )
 
@@ -387,3 +388,33 @@ def test_every_cicids2017_rule_decides_its_window(
 
 def test_cicids2017_has_no_rule_without_a_case() -> None:
     assert len(dataset_label_rules("cicids2017")) == len(RULE_CASES) - 1
+
+
+def test_labels_read_back_from_csv() -> None:
+    scan = rules(
+        f"[[rule]]\n{WINDOW}[[rule]]\n{WINDOW}attempted = 3\nbwd_packets = {{ max = 0 }}\n"
+    )
+    out = io.StringIO()
+    write_labels_csv([flow(start_ns=50), flow(), flow(start_ns=150, bwd_packets=0)], scan, out)
+
+    assert list(read_labels_csv(io.StringIO(out.getvalue()))) == [
+        (f"{50:032x}", BENIGN, None),
+        (f"{100:032x}", "Scan", None),
+        (f"{150:032x}", "Scan", 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", "not a label CSV"),
+        ("flow_id,label\n", "not a label CSV"),
+        ("flow_id,label,attempted\nabc,Scan\n", "line 2: expected"),
+        ("flow_id,label,attempted\n,Scan,\n", "line 2: expected"),
+        ("flow_id,label,attempted\nabc,,\n", "line 2: expected"),
+        ("flow_id,label,attempted\nabc,Scan,yes\n", "line 2: attempted is not a number: 'yes'"),
+    ],
+)
+def test_damaged_label_csv_is_rejected(text: str, message: str) -> None:
+    with pytest.raises(LabelError, match=message):
+        list(read_labels_csv(io.StringIO(text)))

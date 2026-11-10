@@ -2,7 +2,7 @@
 
 A pipeline that turns packet captures into flows, scores them for anomalousness, and produces a case report in which every statement traces back to source packets and an evidence hash.
 
-**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. Alerting, evaluation metrics and the report are not implemented yet, and no command runs a detector on features.
+**Status:** early. Evidence hashing, flow extraction from pcap and pcapng captures, flow features, ground-truth labelling for CIC-IDS2017, and two detectors exist with tests: Isolation Forest, and `ecdf_tail`, a baseline that scores a flow by how far into the tails of the training data each of its features lies. A detector can be evaluated against the labels. Alerting and the report are not implemented yet.
 
 ## Team
 
@@ -24,6 +24,8 @@ uv run ntad hash path/to/capture.pcap
 uv run ntad flows path/to/capture.pcap -o flows.csv
 uv run ntad features flows.csv --set flow_context -o features.csv
 uv run ntad label flows.csv --dataset cicids2017 -o labels.csv
+uv run ntad evaluate --train-flows monday-flows.csv --test-flows friday-flows.csv \
+    --test-labels friday-labels.csv --detector isolation_forest --set flow_context -o report.json
 uv run ntad detectors
 ```
 
@@ -45,6 +47,18 @@ Limits of the features:
 - The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
 - A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
 - Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
+
+## Evaluation
+
+`ntad evaluate` fits a detector on one capture's flows, scores another's, and writes a JSON report. The protocol:
+
+- The detector is fitted on the training flows only, which are taken to be benign. With CIC-IDS2017 that is Monday.
+- An alert is a score above a threshold, and the threshold is a quantile of the training scores: with `--fpr 0.01`, the score that 1% of training flows exceed. The test flows have no say in it, and the report shows the share of benign test flows that alert, which can differ from the target.
+- Per attack label the report gives the share of its flows that alert, and the ROC-AUC of that label against benign flows. Overall it gives average precision and ROC-AUC.
+- Flows labelled as attempted attacks are counted apart and left out of every other number.
+- Each seed is a separate fit. The report gives the mean and the population standard deviation over seeds, and names the evidence hashes of the flows it used. The same inputs and seeds give the same file.
+
+Average precision depends on how common attacks are in the test capture, so it cannot be compared between days.
 
 ## Dataset and ground truth
 
