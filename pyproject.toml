@@ -5,7 +5,6 @@ description = "Network traffic anomaly detection pipeline with forensic traceabi
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "dpkt>=1.9.8",
     "numpy>=2.1",
     "scikit-learn>=1.6",
 ]
@@ -15,6 +14,7 @@ ntad = "ntad.cli:main"
 
 [dependency-groups]
 dev = [
+    "dpkt>=1.9.8",
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",
