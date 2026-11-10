@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import numpy as np
 import pytest
 
+import ntad.pipeline
 from ntad import __version__
+from ntad.contracts import EvidenceFile, Flow
 from ntad.detectors.base import DetectorError
-from ntad.pipeline import DetectionRun, PipelineError, detect
+from ntad.flows import FlowExtractor
+from ntad.integrity import IntegrityError, sha256_file
+from ntad.pipeline import DetectionRun, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, FeatureMatrix, RegistryError, Scores
+from pcap_fixture import CLIENT, SERVER, tcp, udp, write_pcap
 from test_experiment import dataset
 
 
@@ -41,7 +49,7 @@ def test_run_id_is_fixed_by_settings_and_evidence() -> None:
     first = run()
     assert run().run_id == first.run_id
     assert len(first.run_id) == 16
-    train_input, scored_input = first.settings["train"], first.settings["scored"]
+    train_input, scored_input = first.settings["baseline"], first.settings["examined"]
     assert isinstance(train_input, dict)
     assert isinstance(scored_input, dict)
     assert (train_input["evidence_sha256"], train_input["flows"]) == (["a" * 64], 200)
@@ -109,3 +117,63 @@ def test_bad_requests_are_rejected() -> None:
             run(seed=seed)
     with pytest.raises(RegistryError, match="unknown detector"):
         run("oracle")
+
+
+def demo_capture(tmp_path: Path) -> Path:
+    quiet = [(n * 1000, udp(CLIENT, 1000 + n, SERVER, 53, b"q" * 30)) for n in range(20)]
+    scan = [(50_000 + n, tcp("10.9.9.9", 50000, SERVER, 1 + n, 0x02)) for n in range(120)]
+    return write_pcap(tmp_path / "c.pcap", [*quiet, *scan, (60_000_000, b"\x00" * 14)])
+
+
+def test_investigate_goes_from_a_capture_to_incidents(tmp_path: Path) -> None:
+    train, _, _ = dataset()
+    capture = demo_capture(tmp_path)
+    before = sha256_file(capture)
+
+    found = investigate(capture, train)
+
+    case = found.case
+    assert case.evidence == EvidenceFile("c.pcap", before, capture.stat().st_size)
+    assert sha256_file(capture) == before
+    assert (case.packets, case.skipped) == (141, {"non_ip": 1})
+    assert len(found.flows) == found.run.flows == case.flows == 140
+    assert case.alerts == len(found.run.alerts)
+    assert (case.run_id, case.settings, case.threshold) == (
+        found.run.run_id,
+        found.run.settings,
+        found.run.threshold,
+    )
+    assert (case.settings["detector"], case.settings["feature_set"]) == (
+        "ecdf_tail",
+        "flow_context",
+    )
+    assert case.ts_first_ns == min(flow.ts_start_ns for flow in found.flows)
+    assert case.ts_last_ns == max(flow.ts_end_ns for flow in found.flows)
+    top = case.incidents[0]
+    assert (top.actor, top.alerts, top.ports, top.run_id) == ("10.9.9.9", 120, 120, case.run_id)
+    assert top.patterns == ("many ports on one host",)
+    assert sum(incident.alerts for incident in case.incidents) == case.alerts
+
+
+def test_investigate_notices_a_capture_that_changed_while_it_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    train, _, _ = dataset()
+    capture = demo_capture(tmp_path)
+
+    class Tampering(FlowExtractor):
+        def flows(self, path: Path) -> Iterator[Flow]:
+            yield from super().flows(path)
+            with path.open("ab") as handle:
+                handle.write(b"\x00")
+
+    monkeypatch.setattr(ntad.pipeline, "FlowExtractor", Tampering)
+    with pytest.raises(IntegrityError):
+        investigate(capture, train)
+
+
+def test_investigate_refuses_a_capture_without_flows(tmp_path: Path) -> None:
+    train, _, _ = dataset()
+    empty = write_pcap(tmp_path / "arp.pcap", [(0, b"\x00" * 14)])
+    with pytest.raises(PipelineError, match="no flows in arp"):
+        investigate(empty, train)

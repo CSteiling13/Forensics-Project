@@ -1,4 +1,4 @@
-"""Flows to alerts in one call: features, fit, score, threshold, reasons."""
+"""The stages joined up: flows to alerts, and a capture to a case."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import platform
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import sklearn
@@ -15,8 +16,9 @@ from ntad.alerts import RaisedAlert, raise_alerts, score_threshold
 from ntad.contracts import Flow
 from ntad.detectors.base import check_seed
 from ntad.features import FeatureTable, build_features
-from ntad.flows import evidence_hashes
-from ntad.integrity import sha256_bytes
+from ntad.flows import FlowExtractor, evidence_hashes
+from ntad.integrity import register_evidence, sha256_bytes, verify_evidence
+from ntad.narrative import Case, group_incidents
 from ntad.registry import DETECTORS
 
 DEFAULT_ALERT_SHARE = 0.01
@@ -77,8 +79,8 @@ def detect(
         "seed": seed,
         "alert_share": alert_share,
         "reasons": reasons,
-        "train": _input(train_flows, train),
-        "scored": _input(flows, scored),
+        "baseline": _input(train_flows, train),
+        "examined": _input(flows, scored),
     }
     # The same settings on the same flows always give the same ID.
     run_id = sha256_bytes(json.dumps(settings, sort_keys=True).encode("utf-8"))[:16]
@@ -98,3 +100,50 @@ def detect(
         reasons=reasons,
     )
     return DetectionRun(run_id, settings, threshold, len(flows), alerts)
+
+
+# What investigate runs with. The baseline detector needs no tuning and no seed, and the
+# context features are what make scans and floods stand out.
+INVESTIGATE_DETECTOR = "ecdf_tail"
+INVESTIGATE_FEATURES = "flow_context"
+
+
+@dataclass(frozen=True, slots=True)
+class Investigation:
+    flows: list[Flow]
+    run: DetectionRun
+    case: Case
+
+
+def investigate(capture: Path, baseline_flows: Sequence[Flow]) -> Investigation:
+    """Capture to case: flows, alerts against the baseline, incidents.
+
+    The capture is hashed before it is read and checked again afterwards.
+    """
+    evidence = register_evidence(capture)
+    extractor = FlowExtractor(evidence)
+    flows = list(extractor.flows(capture))
+    verify_evidence(capture, evidence)
+    if not flows:
+        raise PipelineError(f"no flows in {capture.name}: nothing to examine")
+    run = detect(
+        baseline_flows,
+        flows,
+        detector=INVESTIGATE_DETECTOR,
+        feature_set=INVESTIGATE_FEATURES,
+        seed=0,
+    )
+    case = Case(
+        run_id=run.run_id,
+        settings=run.settings,
+        threshold=run.threshold,
+        evidence=evidence,
+        packets=extractor.stats.packets,
+        skipped=dict(extractor.stats.skipped),
+        flows=run.flows,
+        alerts=len(run.alerts),
+        ts_first_ns=min(flow.ts_start_ns for flow in flows),
+        ts_last_ns=max(flow.ts_end_ns for flow in flows),
+        incidents=group_incidents(run.alerts, run.run_id),
+    )
+    return Investigation(flows, run, case)
