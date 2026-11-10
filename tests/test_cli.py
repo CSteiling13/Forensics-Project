@@ -39,7 +39,7 @@ def test_hash_reports_missing_file_on_stderr_and_fails(
 
 def test_detectors_lists_registered_names(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["detectors"]) == 0
-    assert capsys.readouterr().out.splitlines() == ["isolation_forest"]
+    assert capsys.readouterr().out.splitlines() == ["ecdf_tail", "isolation_forest"]
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
