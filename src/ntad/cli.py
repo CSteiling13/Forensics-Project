@@ -15,6 +15,7 @@ import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
 from ntad.capture import CaptureError
 from ntad.evaluation.labels import DATASETS, LabelError, dataset_label_rules, write_labels_csv
+from ntad.features import FEATURE_SETS, FeatureError, build_features, write_features_csv
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
 from ntad.registry import DETECTORS
@@ -36,6 +37,13 @@ def _build_parser() -> argparse.ArgumentParser:
     label_cmd.add_argument("flows", type=Path, help="CSV written by the flows command")
     label_cmd.add_argument("--dataset", choices=DATASETS, required=True)
     label_cmd.add_argument("-o", "--output", type=Path, required=True)
+
+    features_cmd = commands.add_parser("features", help="compute a feature row for each flow")
+    features_cmd.add_argument("flows", type=Path, help="CSV written by the flows command")
+    features_cmd.add_argument(
+        "--set", dest="feature_set", choices=sorted(FEATURE_SETS), required=True
+    )
+    features_cmd.add_argument("-o", "--output", type=Path, required=True)
 
     commands.add_parser("detectors", help="list registered detectors")
     return parser
@@ -78,6 +86,16 @@ def _label_flows(flows: Path, dataset: str, output: Path) -> dict[str, object]:
     return {"output": str(output), "flows": counts.total(), "labels": dict(sorted(counts.items()))}
 
 
+def _compute_features(flows: Path, feature_set: str, output: Path) -> dict[str, object]:
+    if output.exists() and output.samefile(flows):
+        raise FeatureError(f"refusing to write the features over the flows: {output}")
+    with flows.open(encoding="utf-8", newline="") as source:
+        table = build_features(list(read_flows_csv(source)), feature_set)
+    with _replacing(output) as out:
+        write_features_csv(table, out)
+    return {"output": str(output), "flows": len(table.flow_ids), "features": list(table.names)}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash":
@@ -98,6 +116,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             summary = _label_flows(args.flows, args.dataset, args.output)
         except (OSError, FlowError, LabelError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    elif args.command == "features":
+        try:
+            summary = _compute_features(args.flows, args.feature_set, args.output)
+        except (OSError, FlowError, FeatureError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2, sort_keys=True))

@@ -194,3 +194,44 @@ def test_flows_reports_a_missing_output_directory(
     capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
     assert main(["flows", str(capture), "-o", str(tmp_path / "absent" / "flows.csv")]) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_features_writes_one_row_per_flow(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(
+        tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2)), (5, udp(CLIENT, 3, SERVER, 4))]
+    )
+    flows = tmp_path / "flows.csv"
+    features = tmp_path / "features.csv"
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    capsys.readouterr()
+
+    assert main(["features", str(flows), "--set", "flow_context", "-o", str(features)]) == 0
+
+    summary = json.loads(capsys.readouterr().out)
+    assert (summary["output"], summary["flows"]) == (str(features), 2)
+    assert summary["features"][0] == "log_duration_ms"
+    assert summary["features"][-1] == "log_service_flows"
+    rows = features.read_text(encoding="utf-8").splitlines()
+    assert rows[0].split(",") == ["flow_id", *summary["features"]]
+    flow_ids = [line.split(",")[0] for line in flows.read_text(encoding="utf-8").splitlines()]
+    assert [row.split(",")[0] for row in rows] == flow_ids
+    first = features.read_bytes()
+    assert main(["features", str(flows), "--set", "flow_context", "-o", str(features)]) == 0
+    assert features.read_bytes() == first
+
+
+def test_features_failures_leave_no_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    not_flows = tmp_path / "notes.csv"
+    not_flows.write_text("a,b\n", encoding="utf-8")
+
+    assert main(["features", str(not_flows), "--set", "flow", "-o", str(tmp_path / "f.csv")]) == 1
+    assert "error: not a flow CSV" in capsys.readouterr().err
+    assert main(["features", str(not_flows), "--set", "flow", "-o", str(not_flows)]) == 1
+    assert "refusing to write the features over the flows" in capsys.readouterr().err
+
+    assert not_flows.read_text(encoding="utf-8") == "a,b\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["notes.csv"]
