@@ -1,208 +1,175 @@
 # Network Traffic Anomaly Detection
 
-A digital forensics tool that reads a packet capture, finds the traffic that is unusual against a baseline of normal traffic, groups it into incidents, and writes a case report in which every statement leads back to flows, packets and the capture's SHA-256.
+IT 360 final project by Carter Steiling and Grant Alexander.
 
-It answers the questions an investigator starts with: which hosts behaved abnormally, when, towards whom, how unusual it was, and where exactly the packets are.
+This tool takes a packet capture and helps an investigator find the traffic worth looking at. It compares the capture against a capture of normal traffic, flags the flows that look unusual, groups them into incidents, and writes a report. For each incident the report gives the host, the times, why it was flagged, and a Wireshark filter that pulls up the exact packets.
 
-## Team
+The problem we wanted to solve: a capture can hold millions of packets. An investigator needs to know where to start looking, and has to be able to show where each finding came from.
 
-- Carter Steiling
-- Grant Alexander
+## What it does
 
-## Features
-
-- **Evidence integrity.** The capture is opened read-only, hashed before it is read and checked again afterwards. Flows, alerts, incidents and the report each carry the SHA-256 of the capture they came from.
-- **Flow extraction.** Reads pcap and pcapng directly (Ethernet, VLAN, MPLS, PPPoE, Linux cooked, loopback, raw IP; IPv4 and IPv6) and builds bidirectional flows with documented timeouts. About 85,000 packets per second on real traffic, in constant memory per open flow.
-- **Anomaly detection.** Two detectors behind one interface: a statistical one (`ecdf_tail`) and Isolation Forest. Both learn from baseline flows only. No address or port number is used as a feature.
-- **Alerts with reasons.** Each alert names the flow, its rank and score, the features that made it unusual and how rare each is in the baseline, and a Wireshark display filter that selects its packets in the original capture.
-- **Incidents.** Alerts are grouped per initiating host and burst of activity, so a port scan of 139,000 flows reads as one incident with a start, an end, its targets and a pattern.
-- **Case report.** A Markdown report generated from the incidents: evidence, method, incidents largest first, detail and packet filters for each, and what the analysis cannot show.
-- **Evaluation.** With ground-truth labels (rules for CIC-IDS2017 are included), reports what share of each attack's flows alert and how many benign flows do.
-- **Repeatable.** On one machine, the same capture, baseline and settings give byte-identical output and the same run ID. See Repeatability below for what can differ between machines.
+- Hashes the capture (SHA-256) before and after reading it, and never writes to it. The hash is carried into the flows, alerts, incidents and report.
+- Reads pcap and pcapng files with our own parser and groups the packets into flows, which are two-way conversations.
+- Scores every flow against the baseline with an anomaly detector. There are two: a simple statistical one we call `ecdf_tail`, and Isolation Forest from scikit-learn. Neither one uses IP addresses or port numbers as features, only whether a port is below 1024.
+- Turns the highest scoring flows into alerts. Each alert says which features made the flow unusual and has a Wireshark display filter for its packets.
+- Groups alerts from the same host into incidents, so a burst of 139,000 port-scan flows shows up as one incident.
+- Writes a case report in Markdown.
+- Can measure itself against a labelled dataset to see what it catches and what it misses.
+- Gives exactly the same output if you run it twice on the same machine.
 
 ## Setup
 
-Requires Python 3.12 or later.
+You need Python 3.12 or newer.
 
-With [uv](https://docs.astral.sh/uv/), which installs the right Python version and the locked dependencies:
+The easy way is [uv](https://docs.astral.sh/uv/), which also installs the right Python version:
 
 ```bash
 uv sync
 uv run ntad --version
 ```
 
-Or with pip, in a virtual environment:
+Or with pip:
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv            # Windows: py -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
 ntad --version
 ```
 
-The examples below use `uv run ntad`; with the pip setup, type `ntad`.
+The commands below are written with `uv run ntad`. If you installed with pip, just type `ntad`.
 
-## Try it
+## Demo
 
-Two small captures are included, so the tool can be run straight after setup. It takes a few seconds.
+There are two small captures in `data/` so you can try it right away. It takes a few seconds.
 
 ```bash
 uv run ntad flows data/demo-baseline.pcap -o baseline-flows.csv
 uv run ntad investigate data/demo-suspect.pcap --baseline baseline-flows.csv -o case/
 ```
 
-The second command prints a summary (3,749 flows, 1,299 alerts, 20 incidents) and writes `case/report.md`. Open it and look at:
+The first command turns the normal capture into flows. The second one examines the suspect capture against it. It should print 3,749 flows, 1,299 alerts and 20 incidents, and it writes `case/report.md`.
 
-- **Section 4, the incident table.** The first row is host 10.20.0.66 with 1,274 alerted flows and two patterns: many ports on one host, and many connections to one service. That is a scan of 1,024 ports on the server 10.20.0.10, followed by 250 short connections to its SSH port, the shape a password-guessing run has. The row for 10.20.0.27 carries the pattern large total volume: one upload of 120 MiB to an outside address.
-- **Section 5, the detail for incident 1.** When it started and ended, what it contacted, which features of its flows were unusual and how rare each is in the baseline, and two Wireshark filters. Open `data/demo-suspect.pcap` in Wireshark and paste the filter under "All packets of this host": it selects the 7,552 packets of the incident.
-- **Section 6**, what the report cannot show.
+Section 4 of the report is the incident table. The top of it looks like this. We left out the incident ID column because the IDs can differ from machine to machine.
 
-The other rows are ordinary workstations with a handful of unusual flows each. They are in the report because unusual is not the same as malicious.
+| # | Host | Start (UTC) | Lasted | Alerts | Hosts | Ports | Pattern |
+|---|---|---|---|---|---|---|---|
+| 1 | 10.20.0.66 | 2026-11-04 14:03:00 | 4 min 25 s | 1,274 | 1 | 1,024 | many ports on one host, many connections to one service |
+| 2 | 10.20.0.33 | 2026-11-04 14:01:08 | 2 min 29 s | 3 | 3 | 1 | - |
+| 3 | 10.20.0.35 | 2026-11-04 14:00:00 | 1 min 09 s | 2 | 2 | 1 | - |
+| 4 | 10.20.0.29 | 2026-11-04 14:03:19 | 3 min 24 s | 2 | 2 | 1 | - |
+| 5 | 10.20.0.27 | 2026-11-04 14:06:40 | 1 min 12 s | 2 | 2 | 1 | large total volume |
 
-Both captures are synthetic. `data/make_demo_captures.py` builds them from a fixed seed: ten minutes of invented office traffic each, with the scan, the SSH connections and the upload planted in the second one. The planted traffic is easy to tell apart from the rest, on purpose. They show what the tool produces; they say nothing about how well it detects real attacks. For that, see Evaluation below.
+What's going on in it:
 
-## Running it on your own captures
+- Row 1 is the planted attacker, 10.20.0.66. It scanned 1,024 ports on the server 10.20.0.10 and then made 250 quick connections to its SSH port, which is what password guessing looks like.
+- Row 5, 10.20.0.27, uploaded 120 MiB to an outside address.
+- The rows in between are normal workstations that each had a few odd-looking flows. They show up because unusual doesn't always mean malicious.
 
-You need two captures: one of normal traffic for the baseline, and the one to examine.
+Section 5 of the report has the details for each incident, including two Wireshark filters. To see the packets, open `data/demo-suspect.pcap` in Wireshark and paste in the filter under "All packets of this host" for incident 1. It should show 7,552 packets. Section 6 lists what the report can't tell you.
 
-```bash
-# 1. Flows of the normal traffic, once.
-uv run ntad flows normal.pcap -o baseline-flows.csv
+The demo captures are not real traffic. `data/make_demo_captures.py` generates ten minutes of made-up office traffic for each one, from a fixed seed so the files never change, and plants the scan, the SSH connections and the upload in the second. We made the planted traffic easy to spot on purpose, so the demo only shows what the output looks like. For how the tool does on real attacks, see Results below.
 
-# 2. Examine a capture against that baseline.
-uv run ntad investigate suspect.pcap --baseline baseline-flows.csv -o case/
-```
+## Using it on your own captures
 
-`investigate` uses `ecdf_tail` with the context features, prints a summary, and writes four files into `case/`:
+Use the same two commands with your own files: one capture of normal traffic for the baseline, and the capture you want to examine. `investigate` writes four files into the output folder:
 
-| File | Content |
-|---|---|
-| `report.md` | The case report. Start here |
-| `incidents.json` | Every incident: host, time span, counts, targets, pattern, packet filter |
-| `alerts.jsonl` | One line per alerted flow, most anomalous first, with reasons and a packet filter |
-| `flows.csv` | Every flow of the capture |
+- `report.md` is the case report. Start here.
+- `incidents.json` has every incident with its host, times, counts, targets, pattern and packet filter.
+- `alerts.jsonl` has one line per flagged flow, most unusual first, with the reasons and a packet filter.
+- `flows.csv` has every flow in the capture.
 
-To look at the packets behind an incident or an alert, open the capture in Wireshark and paste its `display_filter` into the filter bar.
+Every incident and every alert has a `display_filter`. Paste it into Wireshark's filter bar with the capture open to see the packets behind it.
 
-### All commands
+All the commands:
 
-| Command | Does |
+| Command | What it does |
 |---|---|
 | `ntad hash FILE...` | Name, size and SHA-256 of capture files |
 | `ntad flows CAPTURE -o flows.csv` | Capture to flows |
 | `ntad investigate CAPTURE --baseline FLOWS -o DIR` | Capture to flows, alerts, incidents and report |
-| `ntad alerts FLOWS --baseline FLOWS --detector NAME --set NAME -o alerts.jsonl` | Alerts only, from flows already extracted, with a choice of detector |
-| `ntad features FLOWS --set NAME -o features.csv` | Feature values per flow, for inspection. Its summary gives each column's definition |
-| `ntad label FLOWS --dataset cicids2017 -o labels.csv` | Ground-truth label per flow |
-| `ntad evaluate --train-flows FLOWS --test-flows FLOWS --test-labels LABELS --detector NAME --set NAME -o report.json` | Detection rates against labels |
-| `ntad detectors` | Registered detectors |
+| `ntad alerts FLOWS --baseline FLOWS --detector NAME --set NAME -o alerts.jsonl` | Just the alerts, from flows you already extracted, with a choice of detector |
+| `ntad features FLOWS --set NAME -o features.csv` | The feature values for each flow, if you want to look at them |
+| `ntad label FLOWS --dataset cicids2017 -o labels.csv` | Ground-truth label for each flow |
+| `ntad evaluate --train-flows FLOWS --test-flows FLOWS --test-labels LABELS --detector NAME --set NAME -o report.json` | Detection rates against the labels |
+| `ntad detectors` | Lists the detectors |
 
-Every command has `--help`. A bad input gives a one-line error and a non-zero exit code, and never a partial output file.
-
-## Repository layout
-
-| Path | Content |
-|---|---|
-| `src/ntad/` | The tool. One module per stage: `integrity`, `capture`, `flows`, `features`, `detectors/`, `alerts`, `narrative`, `evaluation/`, `pipeline`, `cli`, plus `contracts` (record types shared by all stages) and `registry` (the detector interface) |
-| `tests/` | Unit and end-to-end tests. Their captures are built in code, apart from the two demonstration captures. `tshark_comparison.py` checks flows against tshark |
-| `docs/` | The check of flow extraction against tshark. The written report and the slides go here |
-| `data/` | Two synthetic demonstration captures and the script that builds them. Real captures are kept out of the repository |
+Every command has `--help`. If you give one a bad file it prints a one-line error and doesn't leave a half-written output behind.
 
 ## How it works
 
-### Flows
+```
+capture -> flows -> features -> scores -> alerts -> incidents -> report
+```
 
-`ntad flows` writes one row per bidirectional flow: the 5-tuple, start and end time, packet and byte counts, packet sizes and TCP flags per direction, gaps between packets, and why the flow ended. It never modifies the capture and checks its hash before and after.
+The code is in `src/ntad/`, one file per step:
 
-A TCP flow idles out after 300 s, UDP and other protocols after 60 s, any flow is cut after 1800 s, and a closed TCP connection stops collecting packets 5 s after its FIN exchange or reset. Packets that cannot be placed in a flow are counted by reason in the summary. The capture must be in time order to within a second; one that is not is refused, and can be sorted into a copy with `reordercap`. The output is written to a temporary file and renamed, and the command refuses to write over the capture.
+1. `integrity.py` hashes the capture before it's read and checks the hash again after.
+2. `capture.py` and `flows.py` read the packets and group them into flows. A flow keeps counts of packets, bytes and TCP flags in each direction, plus timing.
+3. `features.py` turns each flow into 40 numbers. 34 describe the flow itself and 6 describe what its two hosts were doing in the 60 seconds before it.
+4. The detector (in `detectors/`) learns what those numbers normally look like from the baseline, then gives every flow in the capture a score.
+5. `alerts.py` makes an alert out of any flow that scores higher than 99% of the baseline flows. It also picks the three features that were most unusual and builds the Wireshark filter.
+6. `narrative.py` puts alerts from the same host into one incident if their flows start within five minutes of each other, and writes the report.
 
-The packet accounting was checked against tshark: on the whole Friday capture of CIC-IDS2017, 397,137 of 397,139 conversations have identical packet and byte counts in both tools, and the two that differ are explained. See [docs/flow-validation.md](docs/flow-validation.md).
+`pipeline.py` ties the steps together and `cli.py` is the command line. `evaluation/` has the labelling rules and the scoring used for the results below. `contracts.py` has the record types the steps pass to each other, and `registry.py` is the interface the detectors share. It's all Python, with NumPy and scikit-learn.
 
-### Incidents and the case report
+There's more detail on every step in [docs/how-it-works.md](docs/how-it-works.md).
 
-An incident is the alerts of one initiating host whose flows start no more than five minutes apart. It records its time span, counts, the hosts and services it contacted, the features its alerts cite most, and its three highest-ranked alerts. Its members are the lines of `alerts.jsonl` from that host that start between the incident's first and last start time. Its display filter selects every packet of that host in the time span, alerted or not.
+## Results
 
-A pattern is named when the counts reach a stated threshold: 100 or more distinct ports on one host, 20 or more hosts, 100 or more alerts to one service, or 100 MiB or more in total. Patterns describe what was counted, not intent. TCP flows that began without a SYN from the host are counted apart and left out of the pattern, because a reply recorded as a flow of its own makes the target look like the initiator: without this, a scanned server appears to be scanning.
+We tested it on CIC-IDS2017 [1], a public dataset with five days of traffic from a small office network. Monday is normal traffic only, and Tuesday through Friday have attacks in them. We used Monday as the baseline and ran the tool on the other four days with the same settings `investigate` uses. To know which flows were attacks we used the corrected labelling rules from [2].
 
-The report closes with what flow metadata cannot show: content, people, attacks that look like ordinary traffic, and that an incident is a burst of unusual flows, not a finding that an attack took place.
+This is the share of each attack's flows that got flagged:
 
-On the Friday capture of CIC-IDS2017 (8.8 GB, 10 million packets) `investigate` takes about three minutes and turns 258,459 alerted flows into 434 incidents. The four largest are the dataset's port scans and its denial-of-service attack, from the attacking address.
+| Day | Attack, as labelled by the rules from [2] | Flows | Flagged |
+|---|---|---|---|
+| Tue | `FTP-Patator` | 3,991 | 0.0% |
+| Tue | `SSH-Patator` | 2,961 | 0.0% |
+| Wed | `DoS Hulk` | 158,513 | 98.9% |
+| Wed | `DoS GoldenEye` | 7,494 | 32.6% |
+| Wed | `DoS Slowloris` | 2,093 | 4.3% |
+| Wed | `DoS Slowhttptest` | 1,407 | 14.9% |
+| Wed | `Heartbleed` | 1 | 1 of 1 |
+| Thu | `Infiltration - Portscan` | 74,667 | 99.0% |
+| Thu | `Web Attack - Brute Force` | 73 | 2 of 73 |
+| Thu | `Web Attack - XSS` | 18 | 17 of 18 |
+| Thu | `Web Attack - SQL Injection` | 13 | 0 of 13 |
+| Thu | `Infiltration` | 7 | 5 of 7 |
+| Fri | `Portscan` | 160,428 | 99.6% |
+| Fri | `DDoS` | 95,683 | 99.1% |
+| Fri | `Botnet` | 736 | 36 of 736 |
 
-### Flow features
+Patator is a password guessing tool, used here against FTP and SSH. Hulk and GoldenEye flood a web server with requests. Slowloris and Slowhttptest tie it up with slow ones.
 
-`ntad features` writes one row of numbers per flow. Two sets exist so their effect can be measured:
+So it's good at loud attacks like floods and port scans, where one host opens thousands of flows in a short time. It's bad at quiet ones: password guessing over FTP, SSH and a web login, SQL injection, and botnet check-ins. In those, every flow looks like a normal session. It catches part of GoldenEye (33%) and little of the two slow attacks (15% and 4%).
 
-- `flow` (34 columns) uses one flow alone: duration, packets, bytes and payload per direction, packet length mean, spread and maximum, the initiator's share of bytes, packet and byte rates, gaps between packets, SYN, FIN, RST and PSH flags, protocol, whether the responder answered, whether a TCP flow's initiator sent a SYN, and whether each port is below 1024.
-- `flow_context` adds 6 columns describing the 60 seconds before the flow started: flows its initiator opened, distinct ports and hosts the initiator contacted, flows and distinct initiators reaching the responder, and flows to the same service. The window is the 60 seconds up to and including the flow's start, and the flow counts itself. These columns need every flow of the capture, not a sample.
+Between 1.1% and 1.7% of the normal flows on those days were flagged too. Flows that the labelling rules mark as "attempted", meaning they were part of an attack but didn't carry it out, aren't counted in the table.
 
-Each column's definition is in `src/ntad/features.py`. No column is an address or a port number. Counts, byte totals, rates and times are stored as log(1 + x); packet lengths are in bytes. Nothing is fitted, so no statistics of test data can leak into training.
+We also tried Isolation Forest [3] with scikit-learn's default settings, averaged over five seeds. It did worse than `ecdf_tail` on Hulk, GoldenEye, the DDoS and both port scans (0.4% to 27%), better on Slowloris (66% against 4%), and about the same on Slowhttptest (19% against 15%). We didn't tune it, and its results changed a lot from seed to seed.
 
-Limits of the features:
+Two things to keep in mind about these numbers. They come from one dataset, and in it each flood and scan comes from just one or two addresses. Also, the threshold flags about 1% of normal flows on purpose, which would be a lot of alerts on a busy network.
 
-- The context columns describe a host's behaviour, and in a dataset where every attack comes from one machine that behaviour can single the machine out as well as an address would. Results for the two sets should be reported side by side.
-- A TCP flow whose initiator sent no SYN is usually the continuation of a connection that was cut by a timeout. Its direction is a guess, so its per-direction columns may be swapped.
-- Packet lengths are what the capture recorded. Where the capturing host used segmentation offload, a recorded packet can be far larger than anything sent on the wire, which shifts packet counts, lengths and gaps.
+We also checked our flow extraction against tshark. On the whole Friday capture, which is ten million packets, 397,137 of 397,139 conversations had exactly the same packet and byte counts in both tools. The details are in [docs/flow-validation.md](docs/flow-validation.md).
 
-### Alerts
+## Limitations
 
-`ntad alerts` fits a detector on the baseline flows, scores the given flows, and writes those above the threshold as JSON lines, most anomalous first. The threshold is the score that `--share` of the baseline flows exceed (1% by default). `investigate` and `evaluate` set it the same way.
+- Unusual isn't the same as malicious. Rare but normal activity gets flagged, and an attack that looks like normal traffic doesn't.
+- It only looks at packet headers, sizes and timing, never the content. An attack that's only different in what it says, like SQL injection, is invisible to it.
+- It needs a capture of normal traffic from the same network. Anything strange that's already in that capture gets treated as normal.
+- It works on a capture file after the fact, not on live traffic, and it holds every flow in memory. The 8.8 GB Friday capture from CIC-IDS2017 took about three minutes and 2.5 GB of memory.
+- Incidents are sorted by how many alerts they have, so a small but serious incident can end up far down the list.
+- We only evaluated it on one dataset. The demo captures are made up, so they don't count as evidence that it detects anything.
+- There's a known bug. If a piece of a fragmented packet arrives after the packet's last piece, it gets skipped instead of counted ([issue 27](../../issues/27)). On the Friday capture that was 2 packets out of ten million.
 
-Each alert has:
+## What's in the repository
 
-- `rank` and `score`; rank 1 is the highest score in the run.
-- the flow: ID, addresses, ports, protocol, start and end in UTC and in nanoseconds, packets and bytes.
-- `evidence_sha256` of the capture the flow came from, and `run_id`.
-- `reasons`: the three features of the flow furthest into the tails of the baseline flows, each with its value and `baseline_share`, the share of baseline flows, counting this one, at least that far into the same tail. They describe the flow whichever detector scored it; they are not a trace of that detector's reasoning.
-- `display_filter`: a Wireshark display filter selecting the flow's packets in the original capture, by addresses, ports and time. ICMP errors that quote the flow's headers are kept out. Filters for flows without ports use the layer operator (`ip.src#1`), which older Wireshark versions do not have.
+- `src/ntad/` is the tool.
+- `tests/` has the tests. `tshark_comparison.py` is the script that compares our flows with tshark.
+- `data/` has the two demo captures and the script that makes them. Real captures aren't in the repository.
+- `docs/` has [how it works](docs/how-it-works.md) in more detail and the [tshark check](docs/flow-validation.md). The report and slides go here too.
 
-The run ID is the first 16 hex characters of a SHA-256 over the detector, feature set, seed, share, the versions of this program, Python, NumPy and scikit-learn, and for both sets of flows their evidence hashes, their number and a hash of their flow IDs and feature values. A change to any of those gives another ID. `--limit` is not part of it: it only shortens the file. The command prints these settings with the threshold and the number of alerts.
-
-Checked with tshark 4.6.4 on the Friday capture of CIC-IDS2017: for five flows (TCP with 61 and with 2 packets, UDP, ICMP and SCTP) the filter selected exactly as many frames as the flow has packets. Not checked: other Wireshark versions, the GUI, IPv6 flows on real traffic.
-
-Limits:
-
-- When a datagram is fragmented, the filter selects only part of it, and which fragment depends on Wireshark's reassembly setting.
-- The time bounds are inclusive, so a packet of the next flow on the same addresses and ports with the very same timestamp as this flow's last packet would be selected too.
-- One alert is one flow, so a scan or flood produces as many alerts as it has flows: 258,459 of Friday's 543,174 flows with `ecdf_tail` and context features.
-
-### Repeatability
-
-On one machine the same inputs and settings give byte-identical files and the same run and incident IDs. Between machines, feature values and scores can differ in their last digits, because logarithms come from the system's maths library, and the IDs then differ. On the demonstration captures Windows and Linux gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order. Compare reports made on one machine.
-
-### Evaluation
-
-`ntad evaluate` fits a detector on one capture's flows, scores another's, and writes a JSON report. The protocol:
-
-- The detector is fitted on the training flows only, which play the part of the baseline and are taken to be benign. With CIC-IDS2017 that is Monday.
-- An alert is a score above a threshold, and the threshold is a quantile of the training scores: with `--share 0.01`, the score that 1% of training flows exceed. The test flows have no say in it, and the report shows the share of benign test flows that alert, which can differ from the target. The threshold is set on the same flows the detector was fitted on, which is reliable for a full capture and optimistic for a few hundred flows.
-- Per attack label the report gives the share of its flows that alert, and the ROC-AUC of that label against benign flows. Overall it gives average precision and ROC-AUC.
-- Flows labelled as attempted attacks are counted apart and left out of every other number.
-- Each seed is a separate fit. The report gives the mean and the sample standard deviation over seeds (none for a single seed), and names the evidence hashes of the flows it used. The spread reflects the detector's randomness only, so one seed is enough for `ecdf_tail`, which has none.
-
-Average precision and precision depend on how common attacks are in the test capture, so they cannot be compared between days. Recall per label at the threshold is the number to read first: a high ROC-AUC can go with no alerts at all.
-
-### Dataset and ground truth
-
-Development and evaluation use the CIC-IDS2017 packet captures (Sharafaldin, Habibi Lashkari and Ghorbani, ICISSP 2018): five days of traffic from a small office network, Monday benign and Tuesday to Friday with scripted attacks.
-
-The labels that ship with that dataset have documented errors, so `ntad label` does not use them. It applies the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018" (IEEE CNS 2022) to our own flows. Each rule is a time window for the flow's first packet plus endpoints, ports and bounds on a few counters; the rules are in `src/ntad/evaluation/cicids2017.toml` in the order of the published notebook, and the last rule that matches a flow decides. A flow no rule matches is `BENIGN`.
-
-`labels.csv` has one row per flow: `flow_id`, `label`, and `attempted`. `attempted` is filled for flows that belong to an attack but did not carry it out, such as a handshake with no request, and holds the category number used by the labelling logic's authors. Whether those count as attacks is a choice for the evaluation, so they are kept apart.
-
-Limits of the labels:
-
-- The rules were written for flows cut by a different tool with different timeouts. Conditions on addresses, ports and start time carry over directly. Conditions on packet counts, payload totals and duration are applied to our flows as they are, and can fall differently where the two tools split a connection differently.
-- One published exception is not applied: benign flows during the third port scan on Thursday identified by a largest payload of 408 bytes, which our flow records do not carry.
-- A rule names the initiator and responder, so traffic the victim appears to start is not covered. That happens when a flow's first packets were not captured, and when a reply is recorded just before its request: a reset answering a scan probe can then form a one-packet flow of its own, from the victim, labelled `BENIGN`.
-
-## Contributing
-
-How we split work and avoid collisions is in [CONTRIBUTING.md](CONTRIBUTING.md). Open work is tracked in the [issues](../../issues).
-
-## Development checks
-
-These need the development tools, which `uv sync` installs.
+These are the checks we run before pushing. They need `uv sync` first.
 
 ```bash
 uv run ruff format --check .
@@ -210,3 +177,12 @@ uv run ruff check .
 uv run mypy
 uv run pytest
 ```
+
+How we split up the work is in [CONTRIBUTING.md](CONTRIBUTING.md), and what's still open is in the [issues](../../issues).
+
+## References
+
+1. I. Sharafaldin, A. Habibi Lashkari and A. A. Ghorbani, "Toward Generating a New Intrusion Detection Dataset and Intrusion Traffic Characterization", ICISSP 2018, pp. 108-116. This is the CIC-IDS2017 dataset.
+2. L. Liu, G. Engelen, T. Lynar, D. Essam and W. Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018", IEEE CNS 2022, pp. 254-262. Our labelling rules in `src/ntad/evaluation/cicids2017.toml` follow their corrected logic.
+3. F. T. Liu, K. M. Ting and Z.-H. Zhou, "Isolation Forest", IEEE ICDM 2008, pp. 413-422.
+4. Z. Li, Y. Zhao, X. Hu, N. Botta, C. Ionescu and G. H. Chen, "ECOD: Unsupervised Outlier Detection Using Empirical Cumulative Distribution Functions", IEEE Transactions on Knowledge and Data Engineering, 2022 (arXiv:2201.00382). `ecdf_tail` is a simpler version of the same idea.
