@@ -4,7 +4,7 @@ IT 360 final project by Carter Steiling and Grant Alexander.
 
 This tool takes a packet capture and helps an investigator find the traffic worth looking at. It compares the capture against a capture of normal traffic, flags the flows that look unusual, groups them into incidents, and writes a report. For each incident the report gives the host, the times, why it was flagged, and a Wireshark filter that pulls up the exact packets.
 
-The problem we wanted to solve: a capture can hold millions of packets, and an investigator needs to know where to start looking and has to be able to show where each finding came from.
+The problem we wanted to solve: a capture can hold millions of packets. An investigator needs to know where to start looking, and has to be able to show where each finding came from.
 
 ## What it does
 
@@ -69,7 +69,7 @@ What's going on in it:
 
 Section 5 of the report has the details for each incident, including two Wireshark filters. To see the packets, open `data/demo-suspect.pcap` in Wireshark and paste in the filter under "All packets of this host" for incident 1. It should show 7,552 packets. Section 6 lists what the report can't tell you.
 
-The demo captures are not real traffic. `data/make_demo_captures.py` generates ten minutes of made-up office traffic for each one and plants the scan, the SSH connections and the upload in the second. We made the planted traffic easy to spot on purpose, so the demo only shows what the output looks like. For how the tool does on real attacks, see Results below.
+The demo captures are not real traffic. `data/make_demo_captures.py` generates ten minutes of made-up office traffic for each one, from a fixed seed so the files never change, and plants the scan, the SSH connections and the upload in the second. We made the planted traffic easy to spot on purpose, so the demo only shows what the output looks like. For how the tool does on real attacks, see Results below.
 
 ## Using it on your own captures
 
@@ -79,6 +79,8 @@ Use the same two commands with your own files: one capture of normal traffic for
 - `incidents.json` has every incident with its host, times, counts, targets, pattern and packet filter.
 - `alerts.jsonl` has one line per flagged flow, most unusual first, with the reasons and a packet filter.
 - `flows.csv` has every flow in the capture.
+
+Every incident and every alert has a `display_filter`. Paste it into Wireshark's filter bar with the capture open to see the packets behind it.
 
 All the commands:
 
@@ -140,7 +142,7 @@ This is the share of each attack's flows that got flagged:
 
 Patator is a password guessing tool, used here against FTP and SSH. Hulk and GoldenEye flood a web server with requests. Slowloris and Slowhttptest tie it up with slow ones.
 
-So it's good at loud attacks like floods and port scans, where one host opens thousands of flows in a short time. It's bad at quiet ones: password guessing over FTP, SSH and a web login, SQL injection, and botnet check-ins. In those, every flow looks like a normal session. GoldenEye and the two slow attacks land in between, at 4% to 33%.
+So it's good at loud attacks like floods and port scans, where one host opens thousands of flows in a short time. It's bad at quiet ones: password guessing over FTP, SSH and a web login, SQL injection, and botnet check-ins. In those, every flow looks like a normal session. It catches part of GoldenEye (33%) and little of the two slow attacks (15% and 4%).
 
 Between 1.1% and 1.7% of the normal flows on those days were flagged too. Flows that the labelling rules mark as "attempted", meaning they were part of an attack but didn't carry it out, aren't counted in the table.
 
@@ -176,7 +178,7 @@ uv run mypy
 uv run pytest
 ```
 
-How we split up the work is in [CONTRIBUTING.md](CONTRIBUTING.md).
+How we split up the work is in [CONTRIBUTING.md](CONTRIBUTING.md), and what's still open is in the [issues](../../issues).
 
 ## References
 
