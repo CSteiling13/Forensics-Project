@@ -15,7 +15,7 @@ These are the rules for when a flow ends:
 - Any flow is cut off after 1800 seconds.
 - A closed TCP connection stops collecting packets 5 seconds after its FIN exchange or reset.
 
-Packets that can't be put in a flow are counted by reason in the summary. The capture has to be in time order to within one second. If it isn't, the tool refuses it, and you can sort a copy with `reordercap`. The output is written to a temporary file and then renamed, and the command won't write over the capture.
+Packets that can't be put in a flow are counted by reason in the summary. The capture has to be in time order to within one second. If it isn't, the tool refuses it, and you can sort it into a copy with `reordercap`. The output is written to a temporary file and then renamed, and the command won't write over the capture.
 
 We checked the packet counting against tshark. On the whole Friday capture of CIC-IDS2017, 397,137 of 397,139 conversations have the same packet and byte counts in both tools, and we can explain the two that differ. See [flow-validation.md](flow-validation.md).
 
@@ -28,7 +28,7 @@ We checked the packet counting against tshark. On the whole Friday capture of CI
 
 Each column is defined in `src/ntad/features.py`. No column is an address or a port number. Counts, byte totals, rates and times are stored as log(1 + x), and packet lengths are in bytes. Nothing is fitted to the data here, so no statistics of the test data can leak into training.
 
-Things to know about the features:
+Limits of the features:
 
 - The context columns describe how a host behaves. In a dataset where every attack comes from one machine, that behaviour can single the machine out as well as its address would. So results for the two sets should be shown side by side.
 - If the initiator of a TCP flow sent no SYN, the flow is usually the continuation of a connection that a timeout cut. Its direction is a guess, so its per-direction columns might be swapped.
@@ -62,7 +62,7 @@ An incident is all the alerts from one initiating host whose flows start no more
 
 An incident gets a pattern when its counts reach a set threshold: 100 or more different ports on one host, 20 or more hosts, 100 or more alerts to one service, or 100 MiB or more in total. A pattern describes what was counted, not what the host intended. TCP flows that started without a SYN from the host are counted separately and left out of the pattern. The reason is that a reply recorded as its own flow makes the target look like the initiator, and without this rule a server that got scanned looks like it's doing the scanning.
 
-The report ends with what flow metadata can't show: content, people, attacks that look like normal traffic, and that an incident is a burst of unusual flows, not proof that an attack happened.
+The report ends with what flow metadata can't show: content, people, attacks that look like normal traffic, and that an incident is a burst of unusual flows, not a finding that an attack happened.
 
 On the Friday capture of CIC-IDS2017 (8.8 GB, 10 million packets) `investigate` takes about three minutes and turns 258,459 alerted flows into 434 incidents. The four biggest are the dataset's port scans and its denial-of-service attack, from the attacking address.
 

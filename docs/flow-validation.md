@@ -50,7 +50,7 @@ That's 2 packets out of 9,944,187.
 - Other framing. The real captures are plain Ethernet. We checked VLAN tags on a capture we built. MPLS, PPPoE, Linux cooked, loopback and raw IP weren't checked at all.
 - Versions of tshark other than 4.6.4, apart from whatever version the automated tests find.
 
-We did one other check earlier, on the display filters. For five flows of the Friday capture, the filter the tool writes for a flow selected exactly as many frames in tshark as the flow has packets.
+An earlier, separate check covers the display filters. For five flows of the Friday capture, the filter the tool writes for a flow selected exactly as many frames in tshark as the flow has packets.
 
 ## Running it again
 
