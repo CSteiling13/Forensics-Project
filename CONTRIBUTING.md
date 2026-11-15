@@ -38,7 +38,7 @@ All four checks must pass. The tests include coverage (at least 90%) and `tests/
 
 ## Where code goes
 
-Each stage has one module, listed under "Repository layout" in the README. Before adding a function, look for one that already does the job and extend it. Do not add a second way to hash, read a capture, build flows, compute features or set a threshold.
+Each stage has one module, listed under "How it works" in the README. Before adding a function, look for one that already does the job and extend it. Do not add a second way to hash, read a capture, build flows, compute features or set a threshold.
 
 These files are shared by every stage. Change them only after agreeing on the issue, and in a pull request of their own:
 

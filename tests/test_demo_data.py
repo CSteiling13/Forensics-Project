@@ -44,6 +44,14 @@ def test_demo_run_puts_the_planted_activity_first(
     incidents = json.loads((case / "incidents.json").read_text(encoding="utf-8"))
     first = incidents[0]
     assert (first["actor"], first["alerts"], first["packets"]) == (INTRUDER, 1274, 7552)
+    # The rows the README shows: host, alerts, hosts contacted, ports.
+    assert [(i["actor"], i["alerts"], i["responders"], i["ports"]) for i in incidents[:5]] == [
+        (INTRUDER, 1274, 1, 1024),
+        ("10.20.0.33", 3, 3, 1),
+        ("10.20.0.35", 2, 2, 1),
+        ("10.20.0.29", 2, 2, 1),
+        (UPLOADER, 2, 2, 1),
+    ]
     assert first["patterns"] == ["many ports on one host", "many connections to one service"]
     # 1024 scanned ports, and the SSH logins that followed on port 22.
     assert (first["responders"], first["ports"]) == (1, 1024)
