@@ -769,9 +769,9 @@ def test_fragment_trains_do_not_leak_into_each_other(tmp_path: Path) -> None:
     (flow,), stats = extract(capture(tmp_path, records))
     assert flow.fwd.packets == 3
     assert stats.skipped == {"fragment": 1}
-    # The last fragment of a train forgets it, so a stray duplicate is not counted.
+    # A duplicate of the last fragment still belongs to its own train.
     (flow,), stats = extract(capture(tmp_path, [(i, f) for i, f in enumerate([*first, first[2]])]))
-    assert (flow.fwd.packets, stats.skipped) == (3, {"fragment": 1})
+    assert (flow.fwd.packets, stats.skipped) == (4, {})
 
 
 def test_ipv6_fragments_are_counted_in_their_flow(tmp_path: Path) -> None:

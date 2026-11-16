@@ -64,6 +64,15 @@ CASES = {
         ],
         1,
     ),
+    "a UDP datagram in three IPv4 fragments, its last one captured twice": (
+        [
+            ip4(A, B, 17, DATAGRAM[:1000], 7, MORE),
+            ip4(A, B, 17, DATAGRAM[1000:2000], 7, MORE | 125),
+            ip4(A, B, 17, DATAGRAM[2000:], 7, 250),
+            ip4(A, B, 17, DATAGRAM[2000:], 7, 250),
+        ],
+        1,
+    ),
     "a UDP datagram in two IPv6 fragments": (
         [
             ip6(A6, B6, 44, fragment_header(0, 1) + DATAGRAM[:800]),

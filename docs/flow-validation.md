@@ -33,11 +33,11 @@ For TCP on the whole Friday capture, tshark counts 348,829 streams and ntad has 
 
 Both are Kerberos exchanges over UDP with one fragmented datagram. In both, ntad has one packet fewer (5 against 6).
 
-This capture has some packets in it twice. In these two exchanges the order is: first fragment, first fragment again, last fragment, last fragment again. ntad forgets a fragmented datagram once its last fragment has arrived, so the second copy of the last fragment has nothing to join. We checked both exchanges by listing their fragments in tshark.
+This capture has some packets in it twice. In these two exchanges the order is: first fragment, first fragment again, last fragment, last fragment again. ntad forgot a fragmented datagram once its last fragment had arrived, so the second copy of the last fragment had nothing to join. We checked both exchanges by listing their fragments in tshark.
 
-This is a bug in ntad, not something about the traffic. Any fragment that arrives after its datagram's last fragment is skipped, so a middle fragment that just arrives late would be lost the same way. ntad does count what it skips: its summary for this capture reports `"fragment": 2` under `skipped`. The bug is tracked as issue 27.
+This was a bug in ntad, not something about the traffic. Any fragment that arrived after its datagram's last fragment was skipped, so a middle fragment that just arrived late would have been lost the same way. ntad did count what it skipped: its summary for this capture reported `"fragment": 2` under `skipped`. That's 2 packets out of 9,944,187.
 
-That's 2 packets out of 9,944,187.
+We fixed it in issue 27. ntad now keeps a fragmented datagram after its last fragment, until a new first fragment reuses the identification or the table of 4,096 datagrams is full, so late and duplicated fragments join their flow. The tests cover each order of arrival, and the tshark test has a case with the last fragment captured twice. The comparison on the whole Friday capture hasn't been rerun since the fix.
 
 ## What this doesn't check
 
@@ -62,4 +62,4 @@ uv run python tests/tshark_comparison.py data/demo-suspect.pcap
 
 It prints the counts above as JSON, with up to ten examples of any conversation that differs or only exists on one side. The demo captures take about two seconds. The whole Friday capture took a little over eight minutes and about 12 GB of memory at its peak.
 
-`tests/test_tshark_comparison.py` runs the comparison on the suspect demo capture and on six small captures we built to test awkward decoding: an ICMP error quoting the packet it answers, IPv4 and IPv6 fragments, an IPv6 extension header, IPv4 inside IPv4, and a VLAN tag. Those tests are skipped if tshark isn't installed.
+`tests/test_tshark_comparison.py` runs the comparison on the suspect demo capture and on seven small captures we built to test awkward decoding: an ICMP error quoting the packet it answers, IPv4 and IPv6 fragments, IPv4 fragments with the last one captured twice, an IPv6 extension header, IPv4 inside IPv4, and a VLAN tag. Those tests are skipped if tshark isn't installed.
