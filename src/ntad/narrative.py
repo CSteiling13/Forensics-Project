@@ -233,8 +233,15 @@ def _listing(pairs: Sequence[tuple[str, int]]) -> str:
 
 
 def _literal(text: str) -> str:
-    """Text from outside, safe inside a code span on one line: controls and backticks escaped."""
-    return "".join(c if c.isprintable() and c != "`" else f"\\u{ord(c):04x}" for c in text)
+    """Text from outside, safe in a code span on one line, with controls, ` and \\ escaped."""
+    return "".join(
+        c
+        if c.isprintable() and c not in "`\\"
+        else f"\\u{ord(c):04x}"
+        if ord(c) <= 0xFFFF
+        else f"\\U{ord(c):08x}"
+        for c in text
+    )
 
 
 def _clock(ts_ns: int) -> str:
@@ -507,10 +514,12 @@ def _timeline(case: Case) -> list[str]:
 
 
 def _inline(text: str) -> str:
-    """Escape, then turn the report's `code` and **bold** into tags."""
-    escaped = html.escape(text)
-    escaped = re.sub(r"`([^`]*)`", r"<code>\1</code>", escaped)
-    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+    """Escape, then turn the report's `code` and **bold** into tags, bold only outside code."""
+    pieces = re.split(r"`([^`]*)`", html.escape(text))  # odd pieces were inside backticks
+    return "".join(
+        f"<code>{piece}</code>" if n % 2 else re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", piece)
+        for n, piece in enumerate(pieces)
+    )
 
 
 def render_html(case: Case) -> str:

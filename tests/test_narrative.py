@@ -498,3 +498,15 @@ def test_a_file_name_cannot_add_structure_to_either_report() -> None:
     assert '" onmouseover' not in page
     assert page.count("<h2>") == 7
     assert page.count("<h3 ") == 1
+
+
+def test_a_file_name_is_shown_exactly_and_unambiguously() -> None:
+    def shown(name: str) -> str:
+        case = case_of(group_incidents([alert(1, 0)], "run1"), 1)
+        page = render_html(replace(case, evidence=EvidenceFile(name, SHA, 1)))
+        return page.split("Capture examined: <code>", 1)[1].split("</code>", 1)[0]
+
+    assert shown("a**b**c.pcap") == "a**b**c.pcap"
+    assert shown("x\ny") != shown("x\\u000ay")
+    assert shown("x\\u000ay") == "x\\u005cu000ay"
+    assert shown("\U000e0001z") == "\\U000e0001z"
