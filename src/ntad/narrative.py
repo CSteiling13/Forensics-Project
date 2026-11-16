@@ -232,6 +232,11 @@ def _listing(pairs: Sequence[tuple[str, int]]) -> str:
     return ", ".join(f"{name} ({count:,})" for name, count in pairs)
 
 
+def _literal(text: str) -> str:
+    """Text from outside, safe inside a code span on one line: controls and backticks escaped."""
+    return "".join(c if c.isprintable() and c != "`" else f"\\u{ord(c):04x}" for c in text)
+
+
 def _clock(ts_ns: int) -> str:
     return utc_text(ts_ns)[:19].replace("T", " ")
 
@@ -318,7 +323,7 @@ def render_report(case: Case) -> str:
         "",
         "## 1. Evidence",
         "",
-        f"- Capture examined: `{evidence.name}`, {evidence.size_bytes:,} bytes,"
+        f"- Capture examined: `{_literal(evidence.name)}`, {evidence.size_bytes:,} bytes,"
         f" SHA-256 `{evidence.sha256}`. The hash was the same after reading as before.",
         f"- {case.packets:,} packets, {case.flows:,} flows, from {_clock(case.ts_first_ns)} to"
         f" {_clock(case.ts_last_ns)} UTC.",
@@ -509,12 +514,9 @@ def _inline(text: str) -> str:
 
 
 def render_html(case: Case) -> str:
-    """`render_report` as one offline HTML page, with a timeline before the incident table.
-
-    It converts the Markdown report, so the two always say the same thing. Only the
-    constructs `render_report` writes are handled: headings, list items, tables, fenced
-    blocks and paragraphs, each on lines of their own.
-    """
+    """The case report as one offline HTML page, with a timeline before the incident table."""
+    # Converted from the Markdown so the two always say the same thing. Only what
+    # `render_report` writes is handled, each construct on lines of its own.
     detailed = {incident.incident_id for incident in case.incidents[:_DETAILED]}
     lines = iter(render_report(case).split("\n"))
     title = f"Case report, run {case.run_id}"
@@ -543,7 +545,8 @@ def render_html(case: Case) -> str:
             out.append(f"<pre>{html.escape(chr(10).join(block))}</pre>")
         elif line.startswith("### "):
             incident_id = line.split("`")[1]
-            out.append(f'<h3 id="incident-{incident_id}">{_inline(line[4:])}</h3>')
+            anchor = html.escape(f"incident-{incident_id}")
+            out.append(f'<h3 id="{anchor}">{_inline(line[4:])}</h3>')
         elif line.startswith("## "):
             if line == "## 4. Incidents" and detailed:
                 out += _timeline(case)

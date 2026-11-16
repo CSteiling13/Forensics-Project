@@ -483,3 +483,18 @@ def test_timeline_ticks_keep_the_date_past_a_day() -> None:
     long_case = replace(case_of(incidents, 1), ts_last_ns=T0 + 2 * 86_400 * SECOND)
     assert 'text-anchor="end">2017-07-09 17:51:45</text>' in render_html(long_case)
     assert 'text-anchor="end">18:53:25</text>' in render_html(case_of(incidents, 1))
+
+
+def test_a_file_name_cannot_add_structure_to_either_report() -> None:
+    name = 'x.pcap\n### `" onmouseover="alert(1)` y\n```'
+    case = replace(
+        case_of(group_incidents([alert(1, 0)], "run1"), 1), evidence=EvidenceFile(name, SHA, 1)
+    )
+
+    report = render_report(case)
+    page = render_html(case)
+
+    assert "x.pcap\\u000a### \\u0060" in report
+    assert '" onmouseover' not in page
+    assert page.count("<h2>") == 7
+    assert page.count("<h3 ") == 1
