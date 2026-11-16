@@ -176,3 +176,22 @@ def test_investigate_refuses_a_capture_without_flows(tmp_path: Path) -> None:
     empty = write_pcap(tmp_path / "arp.pcap", [(0, b"\x00" * 14)])
     with pytest.raises(PipelineError, match="no flows in arp"):
         investigate(empty, train)
+
+
+def test_investigate_logs_each_step_on_the_evidence_with_its_time(tmp_path: Path) -> None:
+    train, _, _ = dataset()
+    capture = demo_capture(tmp_path)
+    ticks = iter(range(1_700_000_000 * 10**9, 1_800_000_000 * 10**9, 10**9))
+
+    found = investigate(capture, train, clock=lambda: next(ticks))
+
+    assert found.started_utc == "2023-11-14T22:13:20.000000000Z"
+    assert [(r["action"], r["time_utc"]) for r in found.custody] == [
+        ("hashed", "2023-11-14T22:13:21.000000000Z"),
+        ("read", "2023-11-14T22:13:22.000000000Z"),
+        ("verified", "2023-11-14T22:13:23.000000000Z"),
+    ]
+    assert {r["evidence_sha256"] for r in found.custody} == {found.case.evidence.sha256}
+    assert {r["tool"] for r in found.custody} == {f"ntad {__version__}"}
+    # Times stay out of everything the run ID is derived from.
+    assert investigate(capture, train).run.run_id == found.run.run_id

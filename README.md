@@ -73,13 +73,17 @@ The demo captures are not real traffic. `data/make_demo_captures.py` generates t
 
 ## Using it on your own captures
 
-Use the same two commands with your own files: one capture of normal traffic for the baseline, and the capture you want to examine. `investigate` writes five files into the output folder:
+Use the same two commands with your own files: one capture of normal traffic for the baseline, and the capture you want to examine. `investigate` writes seven files into the output folder:
 
 - `report.md` is the case report. Start here.
 - `report.html` is the same report as one web page, with a timeline of the incidents before the incident table. It opens in a browser without internet.
 - `incidents.json` has every incident with its host, times, counts, targets, pattern and packet filter.
 - `alerts.jsonl` has one line per flagged flow, most unusual first, with the reasons and a packet filter.
 - `flows.csv` has every flow in the capture.
+- `custody.jsonl` has one line for each thing done to the capture (hashed, read, verified), with the time in UTC, the capture's SHA-256 and the tool version.
+- `manifest.json` has the capture's name, size and SHA-256, the settings the run ID is made from, the start and end time, and the SHA-256 of each of the other six files. You can check those hashes with `ntad hash`.
+
+The last two have the times in them, so they're the only files that change when you run the same command again.
 
 Every incident and every alert has a `display_filter`. Paste it into Wireshark's filter bar with the capture open to see the packets behind it.
 

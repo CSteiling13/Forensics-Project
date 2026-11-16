@@ -336,6 +336,9 @@ def render_report(case: Case) -> str:
         f" {_clock(case.ts_last_ns)} UTC.",
         f"- Packets not placed in a flow and so not examined: {skipped or 'none'}.",
         "- The baseline flows are identified in section 7.",
+        "- `custody.jsonl` logs when the capture was hashed, read and verified. `manifest.json`"
+        " lists the run's inputs, settings and times, and the SHA-256 of every other file in"
+        " this folder.",
         "",
         "## 2. Method",
         "",

@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
@@ -14,7 +15,7 @@ from typing import TextIO
 
 import ntad.detectors  # noqa: F401  registers the detectors
 from ntad import __version__
-from ntad.alerts import AlertError, write_alerts_jsonl
+from ntad.alerts import AlertError, utc_text, write_alerts_jsonl
 from ntad.capture import CaptureError
 from ntad.contracts import Flow
 from ntad.detectors.base import DetectorError
@@ -39,6 +40,7 @@ from ntad.features import (
 )
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
+from ntad.manifest import manifest_record
 from ntad.narrative import incident_record, render_html, render_report
 from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, RegistryError
@@ -147,10 +149,14 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _partial(output: Path) -> Path:
+    return output.with_name(output.name + ".partial")
+
+
 @contextmanager
 def _replacing(output: Path) -> Iterator[TextIO]:
     """Write beside the target and rename, so a failed run leaves no half-written file."""
-    partial = output.with_name(output.name + ".partial")
+    partial = _partial(output)
     # Exclusive, so an existing file of that name, which may be the input, is never touched.
     handle = partial.open("x", encoding="utf-8", newline="")
     try:
@@ -259,7 +265,16 @@ def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-_CASE_FILES = ("flows.csv", "alerts.jsonl", "incidents.json", "report.md", "report.html")
+# The manifest comes last: it lists the SHA-256 of every file before it.
+_CASE_FILES = (
+    "flows.csv",
+    "alerts.jsonl",
+    "incidents.json",
+    "report.md",
+    "report.html",
+    "custody.jsonl",
+    "manifest.json",
+)
 
 
 def _investigate(args: argparse.Namespace) -> dict[str, object]:
@@ -275,12 +290,28 @@ def _investigate(args: argparse.Namespace) -> dict[str, object]:
     folder.mkdir(parents=True, exist_ok=True)
     # All are written before any is renamed, so a failure leaves the old case whole.
     with ExitStack() as stack:
-        flows, alerts, listing, report, page = (stack.enter_context(_replacing(p)) for p in outputs)
+        # The stack renames in reverse order, so entering the manifest first renames it
+        # last: if any other rename fails, it is removed instead of vouching for that file.
+        manifest = stack.enter_context(_replacing(outputs[-1]))
+        handles = [stack.enter_context(_replacing(p)) for p in outputs[:-1]]
+        flows, alerts, listing, report, page, custody = handles
         write_flows_csv(found.flows, flows)
         write_alerts_jsonl(found.run.alerts, alerts)
         listing.write(json.dumps(incidents, indent=2) + "\n")
         report.write(render_report(found.case))
         page.write(render_html(found.case))
+        custody.writelines(json.dumps(record) + "\n" for record in found.custody)
+        for handle in handles:
+            handle.flush()
+        record = manifest_record(
+            found.run.run_id,
+            found.case.evidence,
+            found.run.settings,
+            found.started_utc,
+            utc_text(time.time_ns()),
+            {path.name: _partial(path) for path in outputs[:-1]},
+        )
+        manifest.write(json.dumps(record, indent=2) + "\n")
     return {
         "evidence": asdict(found.case.evidence),
         "run_id": found.run.run_id,

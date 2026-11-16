@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import platform
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,12 +13,13 @@ import numpy as np
 import sklearn
 
 from ntad import __version__
-from ntad.alerts import RaisedAlert, raise_alerts, score_threshold
+from ntad.alerts import RaisedAlert, raise_alerts, score_threshold, utc_text
 from ntad.contracts import Flow
 from ntad.detectors.base import check_seed
 from ntad.features import FeatureTable, build_features
 from ntad.flows import FlowExtractor, evidence_hashes
 from ntad.integrity import register_evidence, sha256_bytes, verify_evidence
+from ntad.manifest import custody_record
 from ntad.narrative import Case, group_incidents
 from ntad.registry import DETECTORS
 
@@ -111,17 +113,27 @@ class Investigation:
     flows: list[Flow]
     run: DetectionRun
     case: Case
+    started_utc: str
+    custody: list[dict[str, object]]  # hashed, read, verified, in that order
 
 
-def investigate(capture: Path, baseline_flows: Sequence[Flow]) -> Investigation:
+def investigate(
+    capture: Path, baseline_flows: Sequence[Flow], clock: Callable[[], int] = time.time_ns
+) -> Investigation:
     """Capture to case: flows, alerts against the baseline, incidents.
 
-    The capture is hashed before it is read and checked again afterwards.
+    The capture is hashed before it is read and checked again afterwards, and each of
+    those steps is logged with the time from `clock` (nanoseconds since the epoch).
     """
+    started_utc = utc_text(clock())
+    tool = f"ntad {__version__}"
     evidence = register_evidence(capture)
+    custody = [custody_record("hashed", evidence, utc_text(clock()), tool)]
     extractor = FlowExtractor(evidence)
     flows = list(extractor.flows(capture))
+    custody.append(custody_record("read", evidence, utc_text(clock()), tool))
     verify_evidence(capture, evidence)
+    custody.append(custody_record("verified", evidence, utc_text(clock()), tool))
     if not flows:
         raise PipelineError(f"no flows in {capture.name}: nothing to examine")
     run = detect(
@@ -144,4 +156,4 @@ def investigate(capture: Path, baseline_flows: Sequence[Flow]) -> Investigation:
         ts_last_ns=max(flow.ts_end_ns for flow in flows),
         incidents=group_incidents(run.alerts, run.run_id),
     )
-    return Investigation(flows, run, case)
+    return Investigation(flows, run, case, started_utc, custody)
