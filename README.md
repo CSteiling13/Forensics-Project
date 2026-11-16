@@ -49,7 +49,7 @@ uv run ntad flows data/demo-baseline.pcap -o baseline-flows.csv
 uv run ntad investigate data/demo-suspect.pcap --baseline baseline-flows.csv -o case/
 ```
 
-The first command turns the normal capture into flows. The second one examines the suspect capture against it. It should print 3,749 flows, 1,299 alerts and 20 incidents, and it writes `case/report.md`.
+The first command turns the normal capture into flows. The second one examines the suspect capture against it. It should print 3,749 flows, 1,299 alerts and 20 incidents, and it writes `case/report.md` and `case/report.html`.
 
 Section 4 of the report is the incident table. The top of it looks like this. We left out the incident ID column because the IDs can differ from machine to machine.
 
@@ -73,9 +73,10 @@ The demo captures are not real traffic. `data/make_demo_captures.py` generates t
 
 ## Using it on your own captures
 
-Use the same two commands with your own files: one capture of normal traffic for the baseline, and the capture you want to examine. `investigate` writes four files into the output folder:
+Use the same two commands with your own files: one capture of normal traffic for the baseline, and the capture you want to examine. `investigate` writes five files into the output folder:
 
 - `report.md` is the case report. Start here.
+- `report.html` is the same report as one web page, with a timeline of the incidents before the incident table. It opens in a browser without internet.
 - `incidents.json` has every incident with its host, times, counts, targets, pattern and packet filter.
 - `alerts.jsonl` has one line per flagged flow, most unusual first, with the reasons and a packet filter.
 - `flows.csv` has every flow in the capture.

@@ -444,6 +444,7 @@ def test_investigate_writes_a_case_folder(
         "alerts.jsonl",
         "flows.csv",
         "incidents.json",
+        "report.html",
         "report.md",
     ]
     alerts = (case / "alerts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -456,6 +457,8 @@ def test_investigate_writes_a_case_folder(
     assert f"run `{summary['run_id']}`" in report
     assert incidents[0]["incident_id"] in report
     assert sha256_file(capture) in report
+    page = (case / "report.html").read_text(encoding="utf-8")
+    assert f'id="incident-{incidents[0]["incident_id"]}"' in page
     assert len((case / "flows.csv").read_text(encoding="utf-8").splitlines()) == 151
 
     first = {p.name: p.read_bytes() for p in case.iterdir()}
@@ -504,10 +507,10 @@ def test_investigate_never_writes_over_its_inputs_or_half_a_case(
     args[3] = str(elsewhere)
     assert main(args) == 0
     whole = {p.name: p.read_bytes() for p in case.iterdir()}
-    # A leftover from a killed run blocks the last file: none of the four may change.
-    (case / "report.md.partial").write_text("stale", encoding="utf-8")
+    # A leftover from a killed run blocks the last file: none of the case files may change.
+    (case / "report.html.partial").write_text("stale", encoding="utf-8")
     capsys.readouterr()
     assert main(args) == 1
     assert "File exists" in capsys.readouterr().err
-    (case / "report.md.partial").unlink()
+    (case / "report.html.partial").unlink()
     assert {p.name: p.read_bytes() for p in case.iterdir()} == whole

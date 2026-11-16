@@ -7,8 +7,10 @@ attack, and an address is not a person.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -230,6 +232,18 @@ def _listing(pairs: Sequence[tuple[str, int]]) -> str:
     return ", ".join(f"{name} ({count:,})" for name, count in pairs)
 
 
+def _literal(text: str) -> str:
+    """Text from outside, safe in a code span on one line: non-printables, ` and \\ escaped."""
+    return "".join(
+        c
+        if c.isprintable() and c not in "`\\"
+        else f"\\u{ord(c):04x}"
+        if ord(c) <= 0xFFFF
+        else f"\\U{ord(c):08x}"
+        for c in text
+    )
+
+
 def _clock(ts_ns: int) -> str:
     return utc_text(ts_ns)[:19].replace("T", " ")
 
@@ -316,7 +330,7 @@ def render_report(case: Case) -> str:
         "",
         "## 1. Evidence",
         "",
-        f"- Capture examined: `{evidence.name}`, {evidence.size_bytes:,} bytes,"
+        f"- Capture examined: `{_literal(evidence.name)}`, {evidence.size_bytes:,} bytes,"
         f" SHA-256 `{evidence.sha256}`. The hash was the same after reading as before.",
         f"- {case.packets:,} packets, {case.flows:,} flows, from {_clock(case.ts_first_ns)} to"
         f" {_clock(case.ts_last_ns)} UTC.",
@@ -391,3 +405,178 @@ def render_report(case: Case) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+# Bar colour by an incident's first pattern, in the order `_patterns` names them.
+_PATTERN_COLOURS = (
+    ("many ports on one host", "#2a78d6"),
+    ("many hosts", "#eb6834"),
+    ("many connections to one service", "#1baf7a"),
+    ("large total volume", "#eda100"),
+)
+_NO_PATTERN_COLOUR = "#9b9a95"
+_CHAR_WIDTH = 7.5  # SVG units per character of a 12 px host label, a little generous
+_PLOT_WIDTH = 760
+_ROW_HEIGHT = 22
+_DAY_NS = 86_400 * NS_PER_S
+
+_STYLE = """
+body { margin: 0 auto; max-width: 960px; padding: 16px; background: #fcfcfb; color: #0b0b0b;
+  font: 15px/1.5 system-ui, sans-serif; }
+code, pre { font: 13px ui-monospace, monospace; background: #f0efec; border-radius: 3px; }
+code { padding: 0 3px; overflow-wrap: anywhere; }
+pre { padding: 8px; overflow-x: auto; }
+table { border-collapse: collapse; margin: 8px 0; }
+th, td { border-bottom: 1px solid #deddd8; padding: 4px 8px; text-align: left;
+  vertical-align: top; }
+td { white-space: nowrap; }
+td:last-child { white-space: normal; }
+td code { overflow-wrap: normal; }
+.scroll { overflow-x: auto; }
+.legend span { display: inline-block; margin-right: 16px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px;
+  vertical-align: -1px; }
+svg text { font: 12px system-ui, sans-serif; fill: #52514e; }
+"""
+
+
+def _colour(incident: Incident) -> str:
+    colours = dict(_PATTERN_COLOURS)
+    return colours[incident.patterns[0]] if incident.patterns else _NO_PATTERN_COLOUR
+
+
+def _timeline(case: Case) -> list[str]:
+    """One row per host, one bar per incident from its first to its last flow."""
+    rows: dict[str, list[Incident]] = {}
+    for incident in sorted(case.incidents, key=lambda i: (i.ts_start_ns, i.actor)):
+        rows.setdefault(incident.actor, []).append(incident)
+    span = max(case.ts_last_ns - case.ts_first_ns, 1)
+    detailed = {incident.incident_id for incident in case.incidents[:_DETAILED]}
+    label_width = round(max(map(len, rows)) * _CHAR_WIDTH) + 12
+
+    def x(ts_ns: int) -> float:
+        return label_width + (ts_ns - case.ts_first_ns) / span * _PLOT_WIDTH
+
+    axis_y = len(rows) * _ROW_HEIGHT + 4
+    width, height = label_width + _PLOT_WIDTH + 10, axis_y + 24
+    parts = [
+        f'<div class="scroll"><svg viewBox="0 0 {width} {height}" width="{width}"'
+        f' height="{height}" role="img" aria-label="Incidents over time, one row per host">'
+    ]
+    for row, (actor, incidents) in enumerate(rows.items()):
+        top = row * _ROW_HEIGHT
+        parts.append(f'<text x="0" y="{top + 15}">{html.escape(actor)}</text>')
+        for incident in incidents:
+            left = x(incident.ts_start_ns)
+            bar_width = max(x(incident.ts_end_ns) - left, 3.0)
+            tip = (
+                f"{incident.incident_id}: {_clock(incident.ts_start_ns)} to"
+                f" {_clock(incident.ts_end_ns)} UTC, {_count(incident.alerts, 'alert')},"
+                f" {', '.join(incident.patterns) or 'no named pattern'}"
+            )
+            bar = (
+                f'<rect x="{left:.1f}" y="{top + 4}" width="{bar_width:.1f}" height="14" rx="3"'
+                f' fill="{_colour(incident)}"><title>{html.escape(tip)}</title></rect>'
+            )
+            if incident.incident_id in detailed:
+                bar = f'<a href="#incident-{incident.incident_id}">{bar}</a>'
+            parts.append(bar)
+    parts.append(
+        f'<line x1="{label_width}" y1="{axis_y}" x2="{label_width + _PLOT_WIDTH}"'
+        f' y2="{axis_y}" stroke="#deddd8"/>'
+    )
+    for step in range(5):
+        tick = label_width + step * _PLOT_WIDTH / 4
+        anchor = ("start", "middle", "middle", "middle", "end")[step]
+        label = _clock(case.ts_first_ns + span * step // 4)
+        if span < _DAY_NS:
+            label = label[11:]  # the caption below gives the date
+        parts.append(
+            f'<text x="{tick:.1f}" y="{axis_y + 16}" text-anchor="{anchor}">{label}</text>'
+        )
+    parts.append("</svg></div>")
+    swatches = [*_PATTERN_COLOURS, ("none of the named patterns", _NO_PATTERN_COLOUR)]
+    parts.append(
+        '<p class="legend">Colour is the first pattern named: '
+        + "".join(
+            f'<span><span class="swatch" style="background:{colour}"></span>'
+            f"{html.escape(name)}</span>"
+            for name, colour in swatches
+        )
+        + "</p>"
+    )
+    parts.append(
+        f"<p>Times are UTC, from {_clock(case.ts_first_ns)} to {_clock(case.ts_last_ns)}."
+        " A bar runs from the incident's first alerted flow to the end of its last one."
+        " Hover over a bar for its incident.</p>"
+    )
+    return parts
+
+
+def _inline(text: str) -> str:
+    """Escape, then turn the report's `code` and **bold** into tags, bold only outside code."""
+    pieces = re.split(r"`([^`]*)`", html.escape(text))  # odd pieces were inside backticks
+    return "".join(
+        f"<code>{piece}</code>" if n % 2 else re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", piece)
+        for n, piece in enumerate(pieces)
+    )
+
+
+def render_html(case: Case) -> str:
+    """The case report as one offline HTML page, with a timeline before the incident table."""
+    # Converted from the Markdown so the two always say the same thing. Only what
+    # `render_report` writes is handled, each construct on lines of its own.
+    detailed = {incident.incident_id for incident in case.incidents[:_DETAILED]}
+    lines = iter(render_report(case).split("\n"))
+    title = f"Case report, run {case.run_id}"
+    out = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        f'<head><meta charset="utf-8"><title>{html.escape(title)}</title>'
+        f"<style>{_STYLE}</style></head>",
+        "<body>",
+    ]
+    open_block = ""  # "ul" or "table" while one is being written
+    for line in lines:
+        kind = "ul" if line.startswith("- ") else "table" if line.startswith("|") else ""
+        if open_block and kind != open_block:
+            out.append("</ul>" if open_block == "ul" else "</table></div>")
+            open_block = ""
+        if kind and not open_block:
+            out.append("<ul>" if kind == "ul" else '<div class="scroll"><table>')
+            open_block = kind
+        if line.startswith("```"):
+            block = []
+            for inner in lines:
+                if inner == "```":
+                    break
+                block.append(inner)
+            out.append(f"<pre>{html.escape(chr(10).join(block))}</pre>")
+        elif line.startswith("### "):
+            incident_id = line.split("`")[1]
+            anchor = html.escape(f"incident-{incident_id}")
+            out.append(f'<h3 id="{anchor}">{_inline(line[4:])}</h3>')
+        elif line.startswith("## "):
+            if line == "## 4. Incidents" and detailed:
+                out += _timeline(case)
+            out.append(f"<h2>{_inline(line[3:])}</h2>")
+        elif line.startswith("# "):
+            out.append(f"<h1>{_inline(line[2:])}</h1>")
+        elif kind == "ul":
+            out.append(f"<li>{_inline(line[2:])}</li>")
+        elif kind == "table":
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if set(cells[0]) == {"-"}:
+                continue
+            tag = "th" if out[-1].endswith("<table>") else "td"
+            row = []
+            for cell in cells:
+                text = _inline(cell)
+                if tag == "td" and cell.strip("`") in detailed and cell.startswith("`"):
+                    text = f'<a href="#incident-{cell.strip("`")}">{text}</a>'
+                row.append(f"<{tag}>{text}</{tag}>")
+            out.append(f"<tr>{''.join(row)}</tr>")
+        elif line:
+            out.append(f"<p>{_inline(line)}</p>")
+    out += ["</body>", "</html>", ""]
+    return "\n".join(out)

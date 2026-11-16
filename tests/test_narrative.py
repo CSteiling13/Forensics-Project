@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import html
 import json
+import re
+from dataclasses import replace
+from html.parser import HTMLParser
 
 from ntad.alerts import RaisedAlert, Reason, display_filter
 from ntad.contracts import Alert, DirectionStats, EvidenceFile, Flow, FlowKey
@@ -15,6 +19,7 @@ from ntad.narrative import (
     Incident,
     group_incidents,
     incident_record,
+    render_html,
     render_report,
 )
 
@@ -337,3 +342,171 @@ def test_durations_and_sizes_read_naturally() -> None:
     assert ", 1.4 KiB" in lasted(1)
     assert ", 20 B" in lasted(1, size=10)
     assert ", 1.5 GiB" in lasted(1, size=3 * 1024**3 // 4)
+
+
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened: set[str] = set()
+        self.ids: list[str] = []
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.opened.add(tag)
+        for name, value in attrs:
+            if name == "id" and value:
+                self.ids.append(value)
+            if name == "href" and value:
+                self.links.append(value)
+
+
+def tags_of(page: str) -> _Tags:
+    parser = _Tags()
+    parser.feed(page)
+    return parser
+
+
+def test_html_report_says_what_the_markdown_says() -> None:
+    scan = [alert(n + 1, n * 0.01, dport=n) for n in range(150)]
+    scan.append(alert(160, 1.0, dport=7, syn=0))
+    download = [
+        alert(200, 5000, src=DESK, dst="13.107.4.50", size=LARGE_VOLUME_BYTES, lasted_s=700)
+    ]
+    incidents = group_incidents([*scan, *download], "run1")
+    case = case_of(incidents, 152)
+
+    page = render_html(case)
+
+    for expected in (
+        f"SHA-256 <code>{SHA}</code>",
+        "152 of 1,000 flows were alerted (15.2%), in 2 incidents.",
+        "<li><b>Direction uncertain:</b> 1 alerted flow began without a SYN",
+        "<li><b>Contacted:</b> 1 host on 150 distinct ports</li>",
+        "<li><b>Pattern:</b> large total volume</li>",
+        html.escape(incidents[0].examples[0].alert.display_filter),
+        "<h2>6. What this report cannot show</h2>",
+    ):
+        assert expected in page, expected
+    assert all(f"<li>{html.escape(limit)}</li>" in page for limit in _LIMITS)
+    assert page.count('fill="#2a78d6"') == 1  # the scan's bar: many ports on one host
+    assert page.count('fill="#eda100"') == 1  # the download's bar: large total volume
+    found = tags_of(page)
+    assert {f"#{name}" for name in found.ids} == set(found.links)
+    assert found.ids == [f"incident-{incident.incident_id}" for incident in incidents]
+    assert render_html(case) == page
+
+
+def test_html_report_without_incidents_has_no_timeline() -> None:
+    page = render_html(case_of([], 0, skipped={}))
+    assert "<h2>4. Incidents</h2>\n<p>None.</p>" in page
+    assert "<svg" not in page
+
+
+def test_text_from_the_capture_cannot_add_html() -> None:
+    hostile = "<script>alert(1)</script><img src=x onerror=alert(2)>"
+    alerts = [alert(1, 0, features=(hostile,))]
+    incidents = group_incidents(alerts, "run1")
+    case = Case(
+        run_id="run1",
+        settings={**SETTINGS, "detector": hostile},
+        threshold=2.25,
+        evidence=EvidenceFile(f"{hostile}.pcap", SHA, 1),
+        packets=1,
+        skipped={hostile: 1},
+        flows=1,
+        alerts=1,
+        ts_first_ns=T0,
+        ts_last_ns=T0 + SECOND,
+        incidents=incidents,
+    )
+
+    page = render_html(case)
+
+    assert "<script" not in page and "<img" not in page
+    assert "&lt;script&gt;" in page
+    assert tags_of(page).opened <= {
+        "html",
+        "head",
+        "meta",
+        "title",
+        "style",
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "p",
+        "ul",
+        "li",
+        "b",
+        "code",
+        "pre",
+        "table",
+        "tr",
+        "th",
+        "td",
+        "div",
+        "span",
+        "svg",
+        "text",
+        "rect",
+        "a",
+        "line",
+    }
+
+
+def visible_text(page: str) -> str:
+    body = page.split("<body>", 1)[1]
+    return html.unescape(re.sub(r"<[^>]+>", "", body))
+
+
+def test_html_report_has_every_line_of_the_markdown() -> None:
+    alerts = [alert(n + 1, n * 0.01, dport=n) for n in range(150)]
+    alerts += [alert(300 + n, 1000 * n, src=f"10.0.0.{n + 1}") for n in range(12)]
+    case = case_of(group_incidents(alerts, "run1"), 162)
+    text = visible_text(render_html(case))
+    for line in render_report(case).splitlines():
+        if line.startswith("|") or line.startswith("```"):
+            continue
+        plain = re.sub(r"^(#+|-) ", "", line).replace("`", "").replace("**", "")
+        assert plain in text, plain
+
+
+def test_timeline_labels_fit_long_ipv6_hosts() -> None:
+    host = "fd12:3456:789a:1:abcd:ef01:2345:6789"
+    page = render_html(case_of(group_incidents([alert(1, 0, src=host)], "run1"), 1))
+    first_bar = float(re.findall(r'<rect x="([0-9.]+)"', page)[0])
+    assert first_bar >= len(host) * 7
+
+
+def test_timeline_ticks_keep_the_date_past_a_day() -> None:
+    incidents = group_incidents([alert(1, 0)], "run1")
+    long_case = replace(case_of(incidents, 1), ts_last_ns=T0 + 2 * 86_400 * SECOND)
+    assert 'text-anchor="end">2017-07-09 17:51:45</text>' in render_html(long_case)
+    assert 'text-anchor="end">18:53:25</text>' in render_html(case_of(incidents, 1))
+
+
+def test_a_file_name_cannot_add_structure_to_either_report() -> None:
+    name = 'x.pcap\n### `" onmouseover="alert(1)` y\n```'
+    case = replace(
+        case_of(group_incidents([alert(1, 0)], "run1"), 1), evidence=EvidenceFile(name, SHA, 1)
+    )
+
+    report = render_report(case)
+    page = render_html(case)
+
+    assert "x.pcap\\u000a### \\u0060" in report
+    assert '" onmouseover' not in page
+    assert page.count("<h2>") == 7
+    assert page.count("<h3 ") == 1
+
+
+def test_a_file_name_is_shown_exactly_and_unambiguously() -> None:
+    def shown(name: str) -> str:
+        case = case_of(group_incidents([alert(1, 0)], "run1"), 1)
+        page = render_html(replace(case, evidence=EvidenceFile(name, SHA, 1)))
+        return page.split("Capture examined: <code>", 1)[1].split("</code>", 1)[0]
+
+    assert shown("a**b**c.pcap") == "a**b**c.pcap"
+    assert shown("x\ny") != shown("x\\u000ay")
+    assert shown("x\\u000ay") == "x\\u005cu000ay"
+    assert shown("\U000e0001z") == "\\U000e0001z"
