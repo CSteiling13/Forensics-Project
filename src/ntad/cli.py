@@ -151,7 +151,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _partial(output: Path) -> Path:
     if output.is_dir():  # also "." and "..", which have no name to write beside
-        raise IsADirectoryError(f"{output}: -o needs a file name, not a folder")
+        raise IsADirectoryError(f"{output}: is a folder, and a file has to be written here")
     return output.with_name(output.name + ".partial")
 
 
@@ -187,8 +187,11 @@ def _label_flows(flows: Path, dataset: str, output: Path) -> dict[str, object]:
     rules = dataset_label_rules(dataset)
     if output.exists() and output.samefile(flows):
         raise LabelError(f"refusing to write the labels over the flows: {output}")
-    with flows.open(encoding="utf-8", newline="") as source, _replacing(output) as out:
-        counts = write_labels_csv(read_flows_csv(source), rules, out)
+    try:
+        with flows.open(encoding="utf-8", newline="") as source, _replacing(output) as out:
+            counts = write_labels_csv(read_flows_csv(source), rules, out)
+    except UnicodeError as exc:
+        raise FlowError(f"{flows}: not a flow CSV: it is not text") from exc
     return {"output": str(output), "flows": counts.total(), "labels": dict(sorted(counts.items()))}
 
 
@@ -226,6 +229,8 @@ def _evaluate(args: argparse.Namespace) -> dict[str, object]:
             labels = {flow_id: (label, tried) for flow_id, label, tried in read_labels_csv(source)}
     except LabelError as exc:
         raise LabelError(f"{args.test_labels}: {exc}") from exc
+    except UnicodeError as exc:
+        raise LabelError(f"{args.test_labels}: not a label CSV: it is not text") from exc
     report = evaluate_flows(
         _read_flows(args.train_flows),
         _read_flows(args.test_flows),

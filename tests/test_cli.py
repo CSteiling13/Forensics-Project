@@ -88,7 +88,7 @@ def test_flows_reports_a_bad_capture_and_fails(
 
 
 @pytest.mark.parametrize("folder", [".", ".."])
-def test_output_without_a_file_name_is_a_one_line_error(
+def test_folder_as_the_output_file_is_a_one_line_error(
     folder: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -101,9 +101,31 @@ def test_output_without_a_file_name_is_a_one_line_error(
 
     assert main(["flows", str(capture), "-o", folder]) == 1
 
-    assert capsys.readouterr().err == f"error: {folder}: -o needs a file name, not a folder\n"
+    assert (
+        capsys.readouterr().err
+        == f"error: {folder}: is a folder, and a file has to be written here\n"
+    )
     assert not list(work.iterdir())
     assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap", "work"]
+
+
+def test_capture_given_as_flows_or_labels_is_named_in_the_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    flows = tmp_path / "flows.csv"
+    assert main(["flows", str(capture), "-o", str(flows)]) == 0
+    out = tmp_path / "out"
+    capsys.readouterr()
+
+    assert main(["label", str(capture), "--dataset", "cicids2017", "-o", str(out)]) == 1
+    assert capsys.readouterr().err == f"error: {capture}: not a flow CSV: it is not text\n"
+    evaluate = ["evaluate", "--train-flows", str(flows), "--test-flows", str(flows)]
+    evaluate += ["--test-labels", str(capture), "--detector", "ecdf_tail", "--set", "flow"]
+    assert main([*evaluate, "-o", str(out)]) == 1
+    assert capsys.readouterr().err == f"error: {capture}: not a label CSV: it is not text\n"
+    assert not out.exists()
+    assert not list(tmp_path.glob("*.partial"))
 
 
 def test_capture_given_as_the_baseline_is_named_in_the_error(
@@ -564,16 +586,25 @@ def test_investigate_never_writes_over_its_inputs_or_half_a_case(
 
 
 def test_a_failed_rename_leaves_no_manifest_vouching_for_the_file(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
     baseline = tmp_path / "normal.csv"
     assert main(["flows", str(capture), "-o", str(baseline)]) == 0
     case = tmp_path / "case"
-    (case / "flows.csv").mkdir(parents=True)  # a directory cannot be replaced by a file
+    replace = Path.replace
+
+    def failing_for_flows(self: Path, target: Path) -> Path:
+        if self.name == "flows.csv.partial":  # the last case file renamed before the manifest
+            raise OSError("rename failed")
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_for_flows)
     capsys.readouterr()
 
     assert main(["investigate", str(capture), "--baseline", str(baseline), "-o", str(case)]) == 1
 
+    assert capsys.readouterr().err == "error: rename failed\n"
+    assert (case / "custody.jsonl").exists()  # renamed before the failure
     assert not (case / "manifest.json").exists()
     assert not list(case.glob("*.partial"))
