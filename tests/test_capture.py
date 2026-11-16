@@ -514,3 +514,76 @@ def test_ipv6_atomic_fragment_is_an_ordinary_packet() -> None:
     assert isinstance(decoded, tuple)
     assert decoded[5] == 17
     assert not fragments
+
+
+def ipv4_fragment(part: bytes, offset_units: int, more: bool, ident: int = 7) -> bytes:
+    packet = bytearray(ip_packet(CLIENT, SERVER, 17, part))
+    packet[4:8] = struct.pack(">HH", ident, (0x2000 if more else 0) | offset_units)
+    return ethernet(bytes(packet))
+
+
+UDP_DATAGRAM = bytes(dpkt.udp.UDP(sport=5000, dport=88, ulen=8 + 2992, data=b"x" * 2992))
+FIRST = ipv4_fragment(UDP_DATAGRAM[:1000], 0, True)
+MIDDLE = ipv4_fragment(UDP_DATAGRAM[1000:2000], 125, True)
+LAST = ipv4_fragment(UDP_DATAGRAM[2000:], 250, False)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        [FIRST, MIDDLE, LAST],
+        [FIRST, MIDDLE, LAST, LAST],
+        [FIRST, FIRST, LAST, LAST],
+        [FIRST, LAST, MIDDLE],
+    ],
+    ids=["in order", "last duplicated", "first and last duplicated", "middle after last"],
+)
+def test_every_fragment_after_the_first_joins_its_flow(order: list[bytes]) -> None:
+    fragments: capture._Fragments = {}
+    decoded = [capture._DECODERS[1](0, frame, fragments) for frame in order]
+    assert all(isinstance(packet, tuple) for packet in decoded)
+    assert {packet[2:6] for packet in decoded if isinstance(packet, tuple)} == {
+        (5000, bytes([192, 0, 2, 80]), 88, 17)
+    }
+
+
+def test_ipv6_fragment_after_the_last_joins_its_flow() -> None:
+    datagram = bytes(dpkt.udp.UDP(sport=5000, dport=88, ulen=8 + 1592, data=b"x" * 1592))
+
+    def fragment(offset_units: int, more: int, part: bytes) -> bytes:
+        header = struct.pack(">BBHI", 17, 0, offset_units << 3 | more, 99)
+        return ethernet(ip_packet("2001:db8::1", "2001:db8::2", 44, header + part))
+
+    first, middle, last = (
+        fragment(0, 1, datagram[:800]),
+        fragment(100, 1, datagram[800:1200]),
+        fragment(150, 0, datagram[1200:]),
+    )
+    fragments: capture._Fragments = {}
+    decoded = [capture._DECODERS[1](0, frame, fragments) for frame in (first, last, middle)]
+    assert [p[4] for p in decoded if isinstance(p, tuple)] == [88, 88, 88]
+
+
+def test_new_first_fragment_with_a_reused_id_replaces_the_old_datagram() -> None:
+    fragments: capture._Fragments = {}
+    capture._DECODERS[1](0, FIRST, fragments)
+    capture._DECODERS[1](0, LAST, fragments)
+    other = bytes(dpkt.udp.UDP(sport=6000, dport=53, ulen=8 + 2992, data=b"y" * 2992))
+    capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True), fragments)
+    later = capture._DECODERS[1](0, LAST, fragments)
+    assert isinstance(later, tuple)
+    assert (later[2], later[4]) == (6000, 53)
+
+
+def test_datagram_with_a_reused_id_survives_the_next_time_the_table_is_halved() -> None:
+    client, server = bytes([10, 0, 0, 5]), bytes([192, 0, 2, 80])
+    fragments: capture._Fragments = {(client, server, 17 << 16 | 7): (5000, 88, 17)}
+    for n in range(capture._MAX_FRAGMENT_TRAINS - 2):
+        fragments[(client, n.to_bytes(4), 17 << 16 | 1)] = (1, 2, 17)
+    other = bytes(dpkt.udp.UDP(sport=6000, dport=53, ulen=8 + 2992, data=b"y" * 2992))
+    capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True), fragments)
+    for ident in (8, 9):  # the second of these fills the table and halves it
+        capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True, ident=ident), fragments)
+    later = capture._DECODERS[1](0, LAST, fragments)
+    assert isinstance(later, tuple)
+    assert (later[2], later[4]) == (6000, 53)
