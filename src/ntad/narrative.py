@@ -233,7 +233,7 @@ def _listing(pairs: Sequence[tuple[str, int]]) -> str:
 
 
 def _literal(text: str) -> str:
-    """Text from outside, safe in a code span on one line, with controls, ` and \\ escaped."""
+    """Text from outside, safe in a code span on one line: non-printables, ` and \\ escaped."""
     return "".join(
         c
         if c.isprintable() and c not in "`\\"
