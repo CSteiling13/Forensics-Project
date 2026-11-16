@@ -39,7 +39,7 @@ from ntad.features import (
 )
 from ntad.flows import FlowError, FlowExtractor, read_flows_csv, write_flows_csv
 from ntad.integrity import IntegrityError, register_evidence, verify_evidence
-from ntad.narrative import incident_record, render_report
+from ntad.narrative import incident_record, render_html, render_report
 from ntad.pipeline import DEFAULT_ALERT_SHARE, PipelineError, detect, investigate
 from ntad.registry import DETECTORS, RegistryError
 
@@ -259,7 +259,7 @@ def _write_alerts(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-_CASE_FILES = ("flows.csv", "alerts.jsonl", "incidents.json", "report.md")
+_CASE_FILES = ("flows.csv", "alerts.jsonl", "incidents.json", "report.md", "report.html")
 
 
 def _investigate(args: argparse.Namespace) -> dict[str, object]:
@@ -273,13 +273,14 @@ def _investigate(args: argparse.Namespace) -> dict[str, object]:
     found = investigate(args.capture, _read_flows(args.baseline))
     incidents = [incident_record(incident) for incident in found.case.incidents]
     folder.mkdir(parents=True, exist_ok=True)
-    # All four are written before any is renamed, so a failure leaves the old case whole.
+    # All are written before any is renamed, so a failure leaves the old case whole.
     with ExitStack() as stack:
-        flows, alerts, listing, report = (stack.enter_context(_replacing(p)) for p in outputs)
+        flows, alerts, listing, report, page = (stack.enter_context(_replacing(p)) for p in outputs)
         write_flows_csv(found.flows, flows)
         write_alerts_jsonl(found.run.alerts, alerts)
         listing.write(json.dumps(incidents, indent=2) + "\n")
         report.write(render_report(found.case))
+        page.write(render_html(found.case))
     return {
         "evidence": asdict(found.case.evidence),
         "run_id": found.run.run_id,

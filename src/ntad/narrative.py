@@ -7,6 +7,7 @@ attack, and an address is not a person.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
 from collections import Counter
@@ -388,6 +389,275 @@ def render_report(case: Case) -> str:
         "```json",
         json.dumps(settings, indent=2, sort_keys=True),
         "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# Bar colour by an incident's first pattern, in the order `_patterns` names them.
+_PATTERN_COLOURS = (
+    ("many ports on one host", "#2a78d6"),
+    ("many hosts", "#eb6834"),
+    ("many connections to one service", "#1baf7a"),
+    ("large total volume", "#eda100"),
+)
+_NO_PATTERN_COLOUR = "#9b9a95"
+_LABEL_WIDTH = 140  # SVG units left of the time axis, for the host address
+_PLOT_WIDTH = 760
+_ROW_HEIGHT = 22
+
+_STYLE = """
+body { margin: 0 auto; max-width: 960px; padding: 16px; background: #fcfcfb; color: #0b0b0b;
+  font: 15px/1.5 system-ui, sans-serif; }
+code, pre { font: 13px ui-monospace, monospace; background: #f0efec; border-radius: 3px; }
+code { padding: 0 3px; overflow-wrap: anywhere; }
+pre { padding: 8px; overflow-x: auto; }
+table { border-collapse: collapse; margin: 8px 0; }
+th, td { border-bottom: 1px solid #deddd8; padding: 4px 8px; text-align: left;
+  vertical-align: top; }
+td { white-space: nowrap; }
+td:last-child { white-space: normal; }
+td code { overflow-wrap: normal; }
+.scroll { overflow-x: auto; }
+.legend span { display: inline-block; margin-right: 16px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px;
+  vertical-align: -1px; }
+svg text { font: 12px system-ui, sans-serif; fill: #52514e; }
+"""
+
+
+def _code(text: str) -> str:
+    return f"<code>{html.escape(text)}</code>"
+
+
+def _colour(incident: Incident) -> str:
+    colours = dict(_PATTERN_COLOURS)
+    return colours[incident.patterns[0]] if incident.patterns else _NO_PATTERN_COLOUR
+
+
+def _timeline(case: Case) -> list[str]:
+    """One row per host, one bar per incident from its first to its last flow."""
+    rows: dict[str, list[Incident]] = {}
+    for incident in sorted(case.incidents, key=lambda i: (i.ts_start_ns, i.actor)):
+        rows.setdefault(incident.actor, []).append(incident)
+    span = max(case.ts_last_ns - case.ts_first_ns, 1)
+    detailed = {incident.incident_id for incident in case.incidents[:_DETAILED]}
+
+    def x(ts_ns: int) -> float:
+        return _LABEL_WIDTH + (ts_ns - case.ts_first_ns) / span * _PLOT_WIDTH
+
+    axis_y = len(rows) * _ROW_HEIGHT + 4
+    width, height = _LABEL_WIDTH + _PLOT_WIDTH + 10, axis_y + 24
+    parts = [
+        f'<div class="scroll"><svg viewBox="0 0 {width} {height}" width="{width}"'
+        f' height="{height}" role="img" aria-label="Incidents over time, one row per host">'
+    ]
+    for row, (actor, incidents) in enumerate(rows.items()):
+        top = row * _ROW_HEIGHT
+        parts.append(f'<text x="0" y="{top + 15}">{html.escape(actor)}</text>')
+        for incident in incidents:
+            left = x(incident.ts_start_ns)
+            bar_width = max(x(incident.ts_end_ns) - left, 3.0)
+            tip = (
+                f"{incident.incident_id}: {_clock(incident.ts_start_ns)} to"
+                f" {_clock(incident.ts_end_ns)} UTC, {_count(incident.alerts, 'alert')},"
+                f" {', '.join(incident.patterns) or 'no named pattern'}"
+            )
+            bar = (
+                f'<rect x="{left:.1f}" y="{top + 4}" width="{bar_width:.1f}" height="14" rx="3"'
+                f' fill="{_colour(incident)}"><title>{html.escape(tip)}</title></rect>'
+            )
+            if incident.incident_id in detailed:
+                bar = f'<a href="#incident-{incident.incident_id}">{bar}</a>'
+            parts.append(bar)
+    parts.append(
+        f'<line x1="{_LABEL_WIDTH}" y1="{axis_y}" x2="{_LABEL_WIDTH + _PLOT_WIDTH}"'
+        f' y2="{axis_y}" stroke="#deddd8"/>'
+    )
+    for step in range(5):
+        tick = _LABEL_WIDTH + step * _PLOT_WIDTH / 4
+        anchor = ("start", "middle", "middle", "middle", "end")[step]
+        label = _clock(case.ts_first_ns + span * step // 4)[11:]
+        parts.append(
+            f'<text x="{tick:.1f}" y="{axis_y + 16}" text-anchor="{anchor}">{label}</text>'
+        )
+    parts.append("</svg></div>")
+    swatches = [*_PATTERN_COLOURS, ("none of the named patterns", _NO_PATTERN_COLOUR)]
+    parts.append(
+        '<p class="legend">Colour is the first pattern named: '
+        + "".join(
+            f'<span><span class="swatch" style="background:{colour}"></span>'
+            f"{html.escape(name)}</span>"
+            for name, colour in swatches
+        )
+        + "</p>"
+    )
+    parts.append(
+        f"<p>Times are UTC, from {_clock(case.ts_first_ns)} to {_clock(case.ts_last_ns)}."
+        " A bar runs from the incident's first alerted flow to the end of its last one."
+        " Hover over a bar for its incident.</p>"
+    )
+    return parts
+
+
+def _html_incident_section(number: int, incident: Incident) -> list[str]:
+    facts = [
+        (
+            "When",
+            f"{_clock(incident.ts_start_ns)} to {_clock(incident.ts_end_ns)} UTC"
+            f" ({_duration(incident.ts_end_ns - incident.ts_start_ns)})",
+        ),
+        (
+            "Volume",
+            f"{_count(incident.alerts, 'alerted flow')},"
+            f" {_count(incident.packets, 'packet')}, {_size(incident.bytes)}",
+        ),
+        (
+            "Contacted",
+            f"{_count(incident.responders, 'host')} on {_count(incident.ports, 'distinct port')}",
+        ),
+        ("Most alerts to hosts", _listing(incident.top_responders)),
+        ("Most alerts to services", _listing(incident.top_services)),
+        ("Pattern", ", ".join(incident.patterns) or "none of the named patterns"),
+        ("Most cited unusual features", _listing(incident.top_features)),
+    ]
+    items = [f"<li><b>{label}:</b> {html.escape(text)}</li>" for label, text in facts]
+    if incident.direction_uncertain:
+        items.append(
+            "<li><b>Direction uncertain:</b>"
+            f" {_count(incident.direction_uncertain, 'alerted flow')} began without a SYN from"
+            " this host, so it may have been answering, not initiating. They are left out of"
+            " the pattern.</li>"
+        )
+    items += [
+        f"<li><b>Its alerts:</b> lines of {_code('alerts.jsonl')} with {_code('src_ip')}"
+        f" {html.escape(incident.actor)} and {_code('ts_start_ns')} from"
+        f" {incident.ts_start_ns} to {incident.last_start_ns}</li>",
+        "<li><b>All packets of this host in the time span, alerted or not:</b>"
+        f" {_code(incident.display_filter)}</li>",
+    ]
+    lines = [
+        f'<h3 id="incident-{incident.incident_id}">{number}. Incident'
+        f" {_code(incident.incident_id)}: {html.escape(incident.actor)}</h3>",
+        "<ul>",
+        *items,
+        "</ul>",
+        "<p>Highest-ranked alerts:</p>",
+        '<div class="scroll"><table>',
+        "<tr><th>Rank</th><th>Score</th><th>Flow ID</th><th>To</th><th>Start (UTC)</th>"
+        "<th>Unusual features</th></tr>",
+    ]
+    for item in incident.examples:
+        reasons = ", ".join(
+            f"{reason.feature} (as extreme in {reason.baseline_share:.4%} of baseline)"
+            for reason in item.reasons
+        )
+        lines.append(
+            f"<tr><td>{item.alert.rank:,}</td><td>{item.alert.score:.3f}</td>"
+            f"<td>{_code(item.alert.flow_id)}</td><td>{html.escape(_service(item))}</td>"
+            f"<td>{_clock(item.flow.ts_start_ns)}</td><td>{html.escape(reasons)}</td></tr>"
+        )
+    lines += [
+        "</table></div>",
+        "<p>Packets of the highest-ranked alert:</p>",
+        f"<pre>{html.escape(incident.examples[0].alert.display_filter)}</pre>",
+    ]
+    return lines
+
+
+def render_html(case: Case) -> str:
+    """The case report as one offline HTML page with a timeline, saying what the Markdown says."""
+    settings = case.settings
+    incidents = case.incidents
+    evidence = case.evidence
+    share = case.alerts / case.flows
+    skipped = ", ".join(f"{count:,} {reason}" for reason, count in sorted(case.skipped.items()))
+    title = f"Case report, run {case.run_id}"
+    lines = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        f'<head><meta charset="utf-8"><title>{html.escape(title)}</title>'
+        f"<style>{_STYLE}</style></head>",
+        "<body>",
+        f"<h1>Case report, run {_code(case.run_id)}</h1>",
+        f"<p>Generated from the run's alerts. Flow IDs and incident IDs below are those in"
+        f" {_code('flows.csv')}, {_code('alerts.jsonl')} and {_code('incidents.json')} beside"
+        " this report.</p>",
+        "<h2>1. Evidence</h2>",
+        "<ul>",
+        f"<li>Capture examined: {_code(evidence.name)}, {evidence.size_bytes:,} bytes,"
+        f" SHA-256 {_code(evidence.sha256)}. The hash was the same after reading as"
+        " before.</li>",
+        f"<li>{case.packets:,} packets, {case.flows:,} flows, from {_clock(case.ts_first_ns)}"
+        f" to {_clock(case.ts_last_ns)} UTC.</li>",
+        f"<li>Packets not placed in a flow and so not examined:"
+        f" {html.escape(skipped or 'none')}.</li>",
+        "<li>The baseline flows are identified in section 7.</li>",
+        "</ul>",
+        "<h2>2. Method</h2>",
+        "<ul>",
+        f"<li>Detector {_code(str(settings['detector']))} on feature set"
+        f" {_code(str(settings['feature_set']))}, fitted on the baseline flows only.</li>",
+        f"<li>A flow is alerted when its score is above {case.threshold:.6g}, the score that"
+        f" {settings['alert_share']:.2%} of baseline flows exceed.</li>",
+        "<li>An incident is the alerts of one initiating host whose flows start no more than"
+        f" {MERGE_GAP_S} s apart.</li>",
+        f"<li>Patterns: many ports on one host is {PORT_SCAN_PORTS} or more distinct ports;"
+        f" many hosts is {HOST_SWEEP_HOSTS} or more; many connections to one service is"
+        f" {REPEATED_CONNECTIONS} or more alerts; a large total volume is"
+        f" {_size(LARGE_VOLUME_BYTES)} or more, both directions, summed over the alerted"
+        " flows.</li>",
+        "</ul>",
+        "<h2>3. Detection</h2>",
+        f"<p>{case.alerts:,} of {case.flows:,} flows were alerted ({share:.1%}), in"
+        f" {_count(len(incidents), 'incident')}.</p>",
+    ]
+    detailed = incidents[:_DETAILED]
+    if detailed:
+        lines += _timeline(case)
+        lines += [
+            "<h2>4. Incidents</h2>",
+            "<p>Most alerts first.</p>",
+            '<div class="scroll"><table>',
+            "<tr><th>#</th><th>Incident</th><th>Host</th><th>Start (UTC)</th><th>Lasted</th>"
+            "<th>Alerts</th><th>Hosts</th><th>Ports</th><th>Pattern</th></tr>",
+        ]
+        for number, incident in enumerate(detailed, start=1):
+            lines.append(
+                f'<tr><td>{number}</td><td><a href="#incident-{incident.incident_id}">'
+                f"{_code(incident.incident_id)}</a></td><td>{html.escape(incident.actor)}</td>"
+                f"<td>{_clock(incident.ts_start_ns)}</td>"
+                f"<td>{_duration(incident.ts_end_ns - incident.ts_start_ns)}</td>"
+                f"<td>{incident.alerts:,}</td><td>{incident.responders:,}</td>"
+                f"<td>{incident.ports:,}</td>"
+                f"<td>{html.escape(', '.join(incident.patterns) or '-')}</td></tr>"
+            )
+        lines.append("</table></div>")
+        rest = incidents[_DETAILED:]
+        if rest:
+            lines.append(
+                f"<p>{_count(len(rest), 'smaller incident')} with"
+                f" {_count(sum(i.alerts for i in rest), 'alert')} are in"
+                f" {_code('incidents.json')} and not detailed here.</p>"
+            )
+        lines.append("<h2>5. Incident detail</h2>")
+        for number, incident in enumerate(detailed, start=1):
+            lines += _html_incident_section(number, incident)
+    else:
+        lines += ["<h2>4. Incidents</h2>", "<p>None.</p>", "<h2>5. Incident detail</h2>"]
+        lines.append("<p>None.</p>")
+    lines += ["<h2>6. What this report cannot show</h2>", "<ul>"]
+    lines += [f"<li>{html.escape(limit)}</li>" for limit in _LIMITS]
+    lines += [
+        "</ul>",
+        "<h2>7. Reproducing it</h2>",
+        f"<p>The run ID {_code(case.run_id)} is a hash of the settings below, which identify"
+        " the baseline and the examined flows by evidence hash, flow count and a hash of their"
+        " feature values. The same command on the same files and machine gives the same ID,"
+        " alerts and report.</p>",
+        f"<pre>{html.escape(json.dumps(settings, indent=2, sort_keys=True))}</pre>",
+        "</body>",
+        "</html>",
         "",
     ]
     return "\n".join(lines)

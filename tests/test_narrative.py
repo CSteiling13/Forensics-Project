@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import html
 import json
+from html.parser import HTMLParser
 
 from ntad.alerts import RaisedAlert, Reason, display_filter
 from ntad.contracts import Alert, DirectionStats, EvidenceFile, Flow, FlowKey
@@ -15,6 +17,7 @@ from ntad.narrative import (
     Incident,
     group_incidents,
     incident_record,
+    render_html,
     render_report,
 )
 
@@ -337,3 +340,113 @@ def test_durations_and_sizes_read_naturally() -> None:
     assert ", 1.4 KiB" in lasted(1)
     assert ", 20 B" in lasted(1, size=10)
     assert ", 1.5 GiB" in lasted(1, size=3 * 1024**3 // 4)
+
+
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened: set[str] = set()
+        self.ids: list[str] = []
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.opened.add(tag)
+        for name, value in attrs:
+            if name == "id" and value:
+                self.ids.append(value)
+            if name == "href" and value:
+                self.links.append(value)
+
+
+def tags_of(page: str) -> _Tags:
+    parser = _Tags()
+    parser.feed(page)
+    return parser
+
+
+def test_html_report_says_what_the_markdown_says() -> None:
+    scan = [alert(n + 1, n * 0.01, dport=n) for n in range(150)]
+    scan.append(alert(160, 1.0, dport=7, syn=0))
+    download = [
+        alert(200, 5000, src=DESK, dst="13.107.4.50", size=LARGE_VOLUME_BYTES, lasted_s=700)
+    ]
+    incidents = group_incidents([*scan, *download], "run1")
+    case = case_of(incidents, 152)
+
+    page = render_html(case)
+
+    for expected in (
+        f"SHA-256 <code>{SHA}</code>",
+        "152 of 1,000 flows were alerted (15.2%), in 2 incidents.",
+        "<li><b>Direction uncertain:</b> 1 alerted flow began without a SYN",
+        "<li><b>Contacted:</b> 1 host on 150 distinct ports</li>",
+        "<li><b>Pattern:</b> large total volume</li>",
+        html.escape(incidents[0].examples[0].alert.display_filter),
+        "<h2>6. What this report cannot show</h2>",
+    ):
+        assert expected in page, expected
+    assert all(f"<li>{html.escape(limit)}</li>" in page for limit in _LIMITS)
+    assert page.count('fill="#2a78d6"') == 1  # the scan's bar: many ports on one host
+    assert page.count('fill="#eda100"') == 1  # the download's bar: large total volume
+    found = tags_of(page)
+    assert {f"#{name}" for name in found.ids} == set(found.links)
+    assert found.ids == [f"incident-{incident.incident_id}" for incident in incidents]
+    assert render_html(case) == page
+
+
+def test_html_report_without_incidents_has_no_timeline() -> None:
+    page = render_html(case_of([], 0, skipped={}))
+    assert "<h2>4. Incidents</h2>\n<p>None.</p>" in page
+    assert "<svg" not in page
+
+
+def test_text_from_the_capture_cannot_add_html() -> None:
+    hostile = "<script>alert(1)</script><img src=x onerror=alert(2)>"
+    alerts = [alert(1, 0, features=(hostile,))]
+    incidents = group_incidents(alerts, "run1")
+    case = Case(
+        run_id="run1",
+        settings={**SETTINGS, "detector": hostile},
+        threshold=2.25,
+        evidence=EvidenceFile(f"{hostile}.pcap", SHA, 1),
+        packets=1,
+        skipped={hostile: 1},
+        flows=1,
+        alerts=1,
+        ts_first_ns=T0,
+        ts_last_ns=T0 + SECOND,
+        incidents=incidents,
+    )
+
+    page = render_html(case)
+
+    assert "<script" not in page and "<img" not in page
+    assert "&lt;script&gt;" in page
+    assert tags_of(page).opened <= {
+        "html",
+        "head",
+        "meta",
+        "title",
+        "style",
+        "body",
+        "h1",
+        "h2",
+        "h3",
+        "p",
+        "ul",
+        "li",
+        "b",
+        "code",
+        "pre",
+        "table",
+        "tr",
+        "th",
+        "td",
+        "div",
+        "span",
+        "svg",
+        "text",
+        "rect",
+        "a",
+        "line",
+    }
