@@ -587,3 +587,12 @@ def test_datagram_with_a_reused_id_survives_the_next_time_the_table_is_halved() 
     later = capture._DECODERS[1](0, LAST, fragments)
     assert isinstance(later, tuple)
     assert (later[2], later[4]) == (6000, 53)
+
+
+def test_full_table_is_not_halved_by_a_first_fragment_it_already_holds() -> None:
+    client, server = bytes([10, 0, 0, 5]), bytes([192, 0, 2, 80])
+    fragments: capture._Fragments = {(client, server, 17 << 16 | 7): (5000, 88, 17)}
+    for n in range(capture._MAX_FRAGMENT_TRAINS - 1):
+        fragments[(client, n.to_bytes(4), 17 << 16 | 1)] = (1, 2, 17)
+    capture._DECODERS[1](0, FIRST, fragments)
+    assert len(fragments) == capture._MAX_FRAGMENT_TRAINS

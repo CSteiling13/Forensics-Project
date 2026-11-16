@@ -64,11 +64,15 @@ An incident gets a pattern when its counts reach a set threshold: 100 or more di
 
 The report ends with what flow metadata can't show: content, people, attacks that look like normal traffic, and that an incident is a burst of unusual flows, not a finding that an attack happened.
 
+`report.html` is the same report as one web page. It's built from the Markdown report, so the two can't say different things. It adds a timeline under the Incidents heading, with one row per host and one bar per incident. The page has no scripts and loads nothing from the internet, and text that comes from the capture is escaped.
+
+Each case also gets two files about the run itself. `custody.jsonl` has one line for each thing done to the capture (hashed, read, verified) with the time in UTC, the capture's SHA-256 and the tool version. `manifest.json` has the capture's name, size and hash, the settings the run ID is made from, when the run started and finished, and the SHA-256 of each of the other six files. It's written last, and only if every other file was written.
+
 On the Friday capture of CIC-IDS2017 (8.8 GB, 10 million packets) `investigate` takes about three minutes and turns 258,459 alerted flows into 434 incidents. The four biggest are the dataset's port scans and its denial-of-service attack, from the attacking address.
 
 ## Repeatability
 
-On one machine, the same inputs and settings give byte-identical files and the same run and incident IDs. Between machines, feature values and scores can differ in their last digits, because logarithms come from the system's maths library, and then the IDs are different too. On the demo captures, Windows and Linux gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order. So only compare reports that were made on the same machine.
+On one machine, the same inputs and settings give byte-identical files and the same run and incident IDs. The exceptions are `custody.jsonl` and `manifest.json`, which record the time of the run. Between machines, feature values and scores can differ in their last digits, because logarithms come from the system's maths library, and then the IDs are different too. On the demo captures, Windows and Linux gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order. So only compare reports that were made on the same machine.
 
 ## Evaluation
 

@@ -13,9 +13,10 @@ The problem we wanted to solve: a capture can hold millions of packets. An inves
 - Scores every flow against the baseline with an anomaly detector. There are two: a simple statistical one we call `ecdf_tail`, and Isolation Forest from scikit-learn. Neither one uses IP addresses or port numbers as features, only whether a port is below 1024.
 - Turns the highest scoring flows into alerts. Each alert says which features made the flow unusual and has a Wireshark display filter for its packets.
 - Groups alerts from the same host into incidents, so a burst of 139,000 port-scan flows shows up as one incident.
-- Writes a case report in Markdown.
+- Writes a case report in Markdown and as a web page with a timeline of the incidents.
+- Writes a custody log and a manifest with each case, so a reader can check what was done to the capture and that the output files are the ones the run wrote.
 - Can measure itself against a labelled dataset to see what it catches and what it misses.
-- Gives exactly the same output if you run it twice on the same machine.
+- Gives exactly the same output if you run it twice on the same machine, apart from the custody log and the manifest, which record the time of the run.
 
 ## Setup
 
@@ -115,9 +116,9 @@ The code is in `src/ntad/`, one file per step:
 3. `features.py` turns each flow into 40 numbers. 34 describe the flow itself and 6 describe what its two hosts were doing in the 60 seconds before it.
 4. The detector (in `detectors/`) learns what those numbers normally look like from the baseline, then gives every flow in the capture a score.
 5. `alerts.py` makes an alert out of any flow that scores higher than 99% of the baseline flows. It also picks the three features that were most unusual and builds the Wireshark filter.
-6. `narrative.py` puts alerts from the same host into one incident if their flows start within five minutes of each other, and writes the report.
+6. `narrative.py` puts alerts from the same host into one incident if their flows start within five minutes of each other, and writes the report as Markdown and as a web page.
 
-`pipeline.py` ties the steps together and `cli.py` is the command line. `evaluation/` has the labelling rules and the scoring used for the results below. `contracts.py` has the record types the steps pass to each other, and `registry.py` is the interface the detectors share. It's all Python, with NumPy and scikit-learn.
+`pipeline.py` ties the steps together and `cli.py` is the command line. `manifest.py` builds the custody log and the manifest. `evaluation/` has the labelling rules and the scoring used for the results below. `contracts.py` has the record types the steps pass to each other, and `registry.py` is the interface the detectors share. It's all Python, with NumPy and scikit-learn.
 
 There's more detail on every step in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -165,7 +166,7 @@ We also checked our flow extraction against tshark. On the whole Friday capture,
 - It works on a capture file after the fact, not on live traffic, and it holds every flow in memory. The 8.8 GB Friday capture from CIC-IDS2017 took about three minutes and 2.5 GB of memory.
 - Incidents are sorted by how many alerts they have, so a small but serious incident can end up far down the list.
 - We only evaluated it on one dataset. The demo captures are made up, so they don't count as evidence that it detects anything.
-- It remembers each fragmented packet until a new one between the same two hosts reuses its ID, or until its table of 4,096 packets fills up and it forgets the oldest half. If the first piece of that new packet wasn't captured, its other pieces get added to the old packet's flow. We accepted that so pieces that arrive late or twice get counted. Before, they were dropped, and that happened to 2 packets on the Friday capture. Nothing is forgotten because time has passed, so on a capture with few fragmented packets the reused ID can come hours later.
+- It remembers each fragmented packet until a new one between the same two hosts reuses its ID, or until its table of 4,096 packets fills up and it forgets the oldest half. If the first piece of that new packet wasn't captured, or arrives after its other pieces, those pieces get added to the old packet's flow. We accepted that so pieces that arrive late or twice get counted. Before, they were dropped, and that happened to 2 packets on the Friday capture. Nothing is forgotten because time has passed, so on a capture with few fragmented packets the reused ID can come hours later.
 
 ## What's in the repository
 

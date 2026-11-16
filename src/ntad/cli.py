@@ -288,10 +288,11 @@ def _investigate(args: argparse.Namespace) -> dict[str, object]:
     found = investigate(args.capture, _read_flows(args.baseline))
     incidents = [incident_record(incident) for incident in found.case.incidents]
     folder.mkdir(parents=True, exist_ok=True)
-    # All are written before any is renamed, so a failure leaves the old case whole.
+    # All are written before any is renamed, so a failure while writing leaves the old case whole.
     with ExitStack() as stack:
         # The stack renames in reverse order, so entering the manifest first renames it
-        # last: if any other rename fails, it is removed instead of vouching for that file.
+        # last: if any other rename fails, no new manifest is written. An old one may then
+        # no longer match the files renamed before the failure.
         manifest = stack.enter_context(_replacing(outputs[-1]))
         handles = [stack.enter_context(_replacing(p)) for p in outputs[:-1]]
         flows, alerts, listing, report, page, custody = handles
