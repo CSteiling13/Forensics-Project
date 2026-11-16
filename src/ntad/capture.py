@@ -43,7 +43,9 @@ _PORTS = struct.Struct(">HH")
 _IP4_LEN_ID_FRAG = struct.Struct(">HHH")
 
 # First fragments seen: (src, dst, datagram id) -> (sport, dport, proto). Later fragments
-# carry no transport header, so this is how they find their flow.
+# carry no transport header, so this is how they find their flow. An entry is kept after
+# the last fragment, so late and duplicated fragments still join; it goes when a new
+# first fragment reuses the id or the table is full.
 _Fragments = dict[tuple[bytes, bytes, int], tuple[int, int, int]]
 
 
@@ -57,15 +59,12 @@ def _later_fragment(
     key: tuple[bytes, bytes, int],
     ip_len: int,
     payload_len: int,
-    last: bool,
 ) -> Packet | str:
     first = fragments.get(key)
     if first is None:  # its first fragment was not captured, or came later
         return FRAGMENT
     if payload_len < 0:
         return MALFORMED
-    if last:
-        del fragments[key]
     sport, dport, proto = first
     return (ts_ns, key[0], sport, key[1], dport, proto, ip_len, payload_len, 0)
 
@@ -92,7 +91,7 @@ def _decode_ip(
         # so the protocol is part of the key that ties fragments together.
         if frag & 0x1FFF:
             key = (src, dst, proto << 16 | ident)
-            return _later_fragment(ts_ns, fragments, key, ip_len, ip_len - header_len, not more)
+            return _later_fragment(ts_ns, fragments, key, ip_len, ip_len - header_len)
         if more:
             fragment_key = (src, dst, proto << 16 | ident)
     else:
@@ -112,7 +111,7 @@ def _decode_ip(
                 transport += 8
                 if field >> 3:
                     rest = ip_len - (transport - off)
-                    return _later_fragment(ts_ns, fragments, key, ip_len, rest, not field & 1)
+                    return _later_fragment(ts_ns, fragments, key, ip_len, rest)
                 if field & 1:
                     fragment_key = key
                 proto = buf[transport - 8]
