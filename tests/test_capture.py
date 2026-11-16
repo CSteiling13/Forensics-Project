@@ -516,9 +516,9 @@ def test_ipv6_atomic_fragment_is_an_ordinary_packet() -> None:
     assert not fragments
 
 
-def ipv4_fragment(part: bytes, offset_units: int, more: bool) -> bytes:
+def ipv4_fragment(part: bytes, offset_units: int, more: bool, ident: int = 7) -> bytes:
     packet = bytearray(ip_packet(CLIENT, SERVER, 17, part))
-    packet[4:8] = struct.pack(">HH", 7, (0x2000 if more else 0) | offset_units)
+    packet[4:8] = struct.pack(">HH", ident, (0x2000 if more else 0) | offset_units)
     return ethernet(bytes(packet))
 
 
@@ -570,6 +570,20 @@ def test_new_first_fragment_with_a_reused_id_replaces_the_old_datagram() -> None
     capture._DECODERS[1](0, LAST, fragments)
     other = bytes(dpkt.udp.UDP(sport=6000, dport=53, ulen=8 + 2992, data=b"y" * 2992))
     capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True), fragments)
+    later = capture._DECODERS[1](0, LAST, fragments)
+    assert isinstance(later, tuple)
+    assert (later[2], later[4]) == (6000, 53)
+
+
+def test_datagram_with_a_reused_id_survives_the_next_time_the_table_is_halved() -> None:
+    client, server = bytes([10, 0, 0, 5]), bytes([192, 0, 2, 80])
+    fragments: capture._Fragments = {(client, server, 17 << 16 | 7): (5000, 88, 17)}
+    for n in range(capture._MAX_FRAGMENT_TRAINS - 2):
+        fragments[(client, n.to_bytes(4), 17 << 16 | 1)] = (1, 2, 17)
+    other = bytes(dpkt.udp.UDP(sport=6000, dport=53, ulen=8 + 2992, data=b"y" * 2992))
+    capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True), fragments)
+    for ident in (8, 9):  # the second of these fills the table and halves it
+        capture._DECODERS[1](0, ipv4_fragment(other[:1000], 0, True, ident=ident), fragments)
     later = capture._DECODERS[1](0, LAST, fragments)
     assert isinstance(later, tuple)
     assert (later[2], later[4]) == (6000, 53)

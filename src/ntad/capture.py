@@ -155,6 +155,7 @@ def _decode_ip(
         if len(fragments) >= _MAX_FRAGMENT_TRAINS:  # forget the oldest half
             for stale in list(fragments)[: _MAX_FRAGMENT_TRAINS // 2]:
                 del fragments[stale]
+        fragments.pop(fragment_key, None)  # a reused id moves to the newest end
         fragments[fragment_key] = (sport, dport, proto)
     return (ts_ns, src, sport, dst, dport, proto, ip_len, payload, flags)
 
