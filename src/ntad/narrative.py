@@ -1,7 +1,7 @@
 """Alerts to incidents, and the case report an investigator reads.
 
 An incident is the alerts of one initiating host with no long gap between them. It
-describes behaviour that flow metadata can support. It does not say the behaviour was an
+describes behavior that flow metadata can support. It does not say the behavior was an
 attack, and an address is not a person.
 """
 
@@ -410,14 +410,14 @@ def render_report(case: Case) -> str:
     return "\n".join(lines)
 
 
-# Bar colour by an incident's first pattern, in the order `_patterns` names them.
-_PATTERN_COLOURS = (
+# Bar color by an incident's first pattern, in the order `_patterns` names them.
+_PATTERN_COLORS = (
     ("many ports on one host", "#2a78d6"),
     ("many hosts", "#eb6834"),
     ("many connections to one service", "#1baf7a"),
     ("large total volume", "#eda100"),
 )
-_NO_PATTERN_COLOUR = "#9b9a95"
+_NO_PATTERN_COLOR = "#9b9a95"
 _CHAR_WIDTH = 7.5  # SVG units per character of a 12 px host label, a little generous
 _PLOT_WIDTH = 760
 _ROW_HEIGHT = 22
@@ -443,9 +443,9 @@ svg text { font: 12px system-ui, sans-serif; fill: #52514e; }
 """
 
 
-def _colour(incident: Incident) -> str:
-    colours = dict(_PATTERN_COLOURS)
-    return colours[incident.patterns[0]] if incident.patterns else _NO_PATTERN_COLOUR
+def _color(incident: Incident) -> str:
+    colors = dict(_PATTERN_COLORS)
+    return colors[incident.patterns[0]] if incident.patterns else _NO_PATTERN_COLOR
 
 
 def _timeline(case: Case) -> list[str]:
@@ -479,7 +479,7 @@ def _timeline(case: Case) -> list[str]:
             )
             bar = (
                 f'<rect x="{left:.1f}" y="{top + 4}" width="{bar_width:.1f}" height="14" rx="3"'
-                f' fill="{_colour(incident)}"><title>{html.escape(tip)}</title></rect>'
+                f' fill="{_color(incident)}"><title>{html.escape(tip)}</title></rect>'
             )
             if incident.incident_id in detailed:
                 bar = f'<a href="#incident-{incident.incident_id}">{bar}</a>'
@@ -498,13 +498,13 @@ def _timeline(case: Case) -> list[str]:
             f'<text x="{tick:.1f}" y="{axis_y + 16}" text-anchor="{anchor}">{label}</text>'
         )
     parts.append("</svg></div>")
-    swatches = [*_PATTERN_COLOURS, ("none of the named patterns", _NO_PATTERN_COLOUR)]
+    swatches = [*_PATTERN_COLORS, ("none of the named patterns", _NO_PATTERN_COLOR)]
     parts.append(
-        '<p class="legend">Colour is the first pattern named: '
+        '<p class="legend">Color is the first pattern named: '
         + "".join(
-            f'<span><span class="swatch" style="background:{colour}"></span>'
+            f'<span><span class="swatch" style="background:{color}"></span>'
             f"{html.escape(name)}</span>"
-            for name, colour in swatches
+            for name, color in swatches
         )
         + "</p>"
     )

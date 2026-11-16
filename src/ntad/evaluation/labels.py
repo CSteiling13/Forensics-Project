@@ -1,4 +1,4 @@
-"""Ground-truth labels for flows, from the labelling rules published for a dataset."""
+"""Ground-truth labels for flows, from the labeling rules published for a dataset."""
 
 from __future__ import annotations
 
@@ -160,7 +160,7 @@ def parse_label_rules(text: str) -> tuple[LabelRule, ...]:
 
 def dataset_label_rules(dataset: str) -> tuple[LabelRule, ...]:
     if dataset not in DATASETS:
-        raise LabelError(f"no labelling rules for {dataset!r}; known: {', '.join(DATASETS)}")
+        raise LabelError(f"no labeling rules for {dataset!r}; known: {', '.join(DATASETS)}")
     source = resources.files(__package__) / f"{dataset}.toml"
     return parse_label_rules(source.read_text(encoding="utf-8"))
 
@@ -197,7 +197,7 @@ def read_labels_csv(source: TextIO) -> Iterator[tuple[str, str, int | None]]:
         if len(row) != len(LABEL_COLUMNS) or not row[0] or not row[1]:
             raise LabelError(f"label CSV line {reader.line_num}: expected flow_id,label,attempted")
         if row[0] in seen:
-            raise LabelError(f"label CSV line {reader.line_num}: flow {row[0]} is labelled twice")
+            raise LabelError(f"label CSV line {reader.line_num}: flow {row[0]} is labeled twice")
         seen.add(row[0])
         try:
             yield row[0], row[1], int(row[2]) if row[2] else None

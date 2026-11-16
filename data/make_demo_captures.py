@@ -4,7 +4,7 @@ Both are synthetic: ten minutes of invented office traffic, generated from a fix
 the files are the same every time. Addresses are private (10.20.0.0/24) or reserved for
 documentation (198.51.100.0/24, 203.0.113.0/24). Packets are cut to 96 bytes, as a capture
 taken with `tcpdump -s 96` would be. What payload remains is zeros, apart from the few
-header bytes that let Wireshark recognise a DNS or NTP message.
+header bytes that let Wireshark recognize a DNS or NTP message.
 
     demo-baseline.pcap  normal traffic only
     demo-suspect.pcap   the same kind of traffic, with three things planted in it:
@@ -225,7 +225,7 @@ def planted_activity(capture: Capture) -> None:
     for port in rng.sample(range(1, 1025), 1024):
         capture.probe(180_000_000 + rng.randrange(40_000_000), INTRUDER, SERVER, port)
     # 2. From minute 4:20: 250 short connections to the SSH port, one after another, shaped
-    # like logins that fail. Only the sizes are modelled; there is no SSH in the payload.
+    # like logins that fail. Only the sizes are modeled; there is no SSH in the payload.
     at = 260_000_000
     for _ in range(250):
         attempt = [(21, 21), (1400, 1100), (80, 60), (140, 80)]  # banner, keys, two tries

@@ -1,9 +1,9 @@
 # Ground truth for the CIC-IDS2017 captures (3 to 7 July 2017).
 #
-# Ported from the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen,
+# Ported from the corrected labeling logic of Liu, Engelen, Lynar, Essam and Joosen,
 # "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018",
 # IEEE CNS 2022 (github.com/GintsEngelen/CNS2022_Code, Labelling/
-# CICIDS2017_labelling_fixed_CICFlowMeter.ipynb). Rules are in the order of that notebook
+# CICIDS2017_labeling_fixed_CICFlowMeter.ipynb). Rules are in the order of that notebook
 # and the last rule that matches a flow decides its label.
 #
 # start_ns and end_ns bound the flow's first packet, inclusive, in nanoseconds since the
@@ -17,7 +17,7 @@
 # - The benign exceptions of the third Thursday port scan are written as BENIGN rules.
 #   One of them, initiator's largest payload equal to 408 bytes, needs a per-packet
 #   payload maximum that flow records do not carry, and is left out.
-# - The source rule for the artefact flow 8.0.6.4 -> 8.6.0.1 is not needed: nothing here
+# - The source rule for the artifact flow 8.0.6.4 -> 8.6.0.1 is not needed: nothing here
 #   labels it.
 
 # Tuesday: FTP-Patator
