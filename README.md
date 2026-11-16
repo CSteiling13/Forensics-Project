@@ -166,7 +166,7 @@ We also checked our flow extraction against tshark. On the whole Friday capture,
 - It works on a capture file after the fact, not on live traffic, and it holds every flow in memory. The 8.8 GB Friday capture from CIC-IDS2017 took about three minutes and 2.5 GB of memory.
 - Incidents are sorted by how many alerts they have, so a small but serious incident can end up far down the list.
 - We only evaluated it on one dataset. The demo captures are made up, so they don't count as evidence that it detects anything.
-- It remembers each fragmented packet until a new one between the same two hosts reuses its ID, or until its table of 4,096 packets fills up and it forgets the oldest half. If the first piece of that new packet wasn't captured, or arrives after its other pieces, those pieces get added to the old packet's flow. We accepted that so pieces that arrive late or twice get counted. Before, they were dropped, and that happened to 2 packets on the Friday capture. Nothing is forgotten because time has passed, so on a capture with few fragmented packets the reused ID can come hours later.
+- A piece of a fragmented packet can be counted in the wrong flow if a later packet between the same two hosts reuses its ID and that packet's first piece is missing or arrives late. We accepted that so pieces that arrive late or twice get counted. The details are in [docs/flow-validation.md](docs/flow-validation.md).
 
 ## What's in the repository
 

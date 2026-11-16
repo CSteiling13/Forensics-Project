@@ -30,7 +30,7 @@ Each column is defined in `src/ntad/features.py`. No column is an address or a p
 
 Limits of the features:
 
-- The context columns describe how a host behaves. In a dataset where every attack comes from one machine, that behaviour can single the machine out as well as its address would. So results for the two sets should be shown side by side.
+- The context columns describe how a host behaves. In a dataset where every attack comes from one machine, that behaviour can single the machine out as well as its address would. The results in the README are for `flow_context` only, so keep that in mind when reading them.
 - If the initiator of a TCP flow sent no SYN, the flow is usually the continuation of a connection that a timeout cut. Its direction is a guess, so its per-direction columns might be swapped.
 - Packet lengths are whatever the capture recorded. If the capturing machine used segmentation offload, a recorded packet can be much bigger than anything actually sent on the wire. That shifts packet counts, lengths and gaps.
 
@@ -40,7 +40,7 @@ Limits of the features:
 
 Each alert has:
 
-- `rank` and `score`. Rank 1 is the highest score in the run.
+- `rank`, `score` and `method`. Rank 1 is the highest score in the run, and `method` is the detector that gave the score.
 - The flow: its ID, addresses, ports, protocol, start and end (in UTC and in nanoseconds), packets and bytes.
 - `evidence_sha256`, the hash of the capture the flow came from, and `run_id`.
 - `reasons`: the three features of the flow that are furthest into the tails of the baseline flows. Each one has its value and a `baseline_share`, which is the share of baseline flows (counting this one) that are at least that far into the same tail. The reasons describe the flow no matter which detector scored it. They are not a trace of what the detector did.
@@ -62,7 +62,7 @@ An incident is all the alerts from one initiating host whose flows start no more
 
 An incident gets a pattern when its counts reach a set threshold: 100 or more different ports on one host, 20 or more hosts, 100 or more alerts to one service, or 100 MiB or more in total. A pattern describes what was counted, not what the host intended. TCP flows that started without a SYN from the host are counted separately and left out of the pattern. The reason is that a reply recorded as its own flow makes the target look like the initiator, and without this rule a server that got scanned looks like it's doing the scanning.
 
-The report ends with what flow metadata can't show: content, people, attacks that look like normal traffic, and that an incident is a burst of unusual flows, not a finding that an attack happened.
+Section 6 of the report says what flow metadata can't show: content, people, attacks that look like normal traffic, and that an incident is a burst of unusual flows, not a finding that an attack happened.
 
 `report.html` is the same report as one web page. It's built from the Markdown report, so the two can't say different things. It adds a timeline under the Incidents heading, with one row per host and one bar per incident. The page has no scripts and loads nothing from the internet, and text that comes from the capture is escaped.
 
