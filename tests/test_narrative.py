@@ -471,6 +471,13 @@ def test_html_report_has_every_line_of_the_markdown() -> None:
         assert plain in text, plain
 
 
+def test_timeline_comes_under_the_incidents_heading_and_before_the_table() -> None:
+    page = render_html(case_of(group_incidents([alert(1, 0)], "run1"), 1))
+    heading = page.index("<h2>4. Incidents</h2>")
+    assert heading < page.index("<svg") < page.index("<table>", heading)
+    assert "<svg" not in page[:heading]
+
+
 def test_timeline_labels_fit_long_ipv6_hosts() -> None:
     host = "fd12:3456:789a:1:abcd:ef01:2345:6789"
     page = render_html(case_of(group_incidents([alert(1, 0, src=host)], "run1"), 1))
