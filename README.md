@@ -155,7 +155,7 @@ We also tried Isolation Forest [3] with scikit-learn's default settings, average
 
 Two things to keep in mind about these numbers. They come from one dataset, and in it each flood and scan comes from just one or two addresses. Also, the threshold flags about 1% of normal flows on purpose, which would be a lot of alerts on a busy network.
 
-We also checked our flow extraction against tshark. On the whole Friday capture, which is ten million packets, 397,137 of 397,139 conversations had exactly the same packet and byte counts in both tools. The details are in [docs/flow-validation.md](docs/flow-validation.md).
+We also checked our flow extraction against tshark. On the whole Friday capture, which is ten million packets, all 397,139 conversations had exactly the same packet and byte counts in both tools. The details are in [docs/flow-validation.md](docs/flow-validation.md).
 
 ## Limitations
 

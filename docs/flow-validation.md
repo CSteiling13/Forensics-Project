@@ -19,7 +19,7 @@ One conversation can be several ntad flows, because ntad also ends a flow on an 
 | `data/demo-suspect.pcap` | 44,907 / 44,907 | 3,684 | 3,684 | 0 |
 | CIC-IDS2017 Monday, 13:00 to 13:30 UTC | 553,483 / 553,483 | 27,282 | 27,282 | 0 |
 | CIC-IDS2017 Friday, 17:45 to 18:15 UTC (during the port scan) | 677,429 / 677,429 | 169,381 | 169,381 | 0 |
-| CIC-IDS2017 Friday, whole capture (8.8 GB) | 9,944,187 / 9,944,185 | 397,139 | 397,137 | 2 |
+| CIC-IDS2017 Friday, whole capture (8.8 GB) | 9,944,187 / 9,944,187 | 397,139 | 397,139 | 0 |
 
 In all five, every conversation tshark found is in ntad's flows, and the other way round. Both tools set aside the same number of non-IP frames (3,248, 3,501 and 53,687 in the three real captures).
 
@@ -29,15 +29,15 @@ Fragmentation is rare in this traffic. The whole Friday capture has 98 fragmente
 
 For TCP on the whole Friday capture, tshark counts 348,829 streams and ntad has 349,232 TCP flows over 294,131 TCP conversations. Port pairs get reused during the day, and each tool splits a reused pair by its own rule.
 
-## The two that differ
+## The two that differed before issue 27
 
-Both are Kerberos exchanges over UDP with one fragmented datagram. In both, ntad has one packet fewer (5 against 6).
+The first run on the whole Friday capture found two conversations that differed. Both were Kerberos exchanges over UDP with one fragmented datagram. In both, ntad had one packet fewer (5 against 6).
 
 This capture has some packets in it twice. In these two exchanges the order is: first fragment, first fragment again, last fragment, last fragment again. ntad forgot a fragmented datagram once its last fragment had arrived, so the second copy of the last fragment had nothing to join. We checked both exchanges by listing their fragments in tshark.
 
 This was a bug in ntad, not something about the traffic. Any fragment that arrived after its datagram's last fragment was skipped, so a middle fragment that just arrived late would have been lost the same way. ntad did count what it skipped: its summary for this capture reported `"fragment": 2` under `skipped`. That's 2 packets out of 9,944,187.
 
-We fixed it in issue 27. ntad now keeps a fragmented datagram after its last fragment, until a new first fragment reuses the identification or the table of 4,096 datagrams is full, so late and duplicated fragments join their flow. The tests cover each order of arrival, and the tshark test has a case with the last fragment captured twice. The comparison on the whole Friday capture hasn't been rerun since the fix.
+We fixed it in issue 27. ntad now keeps a fragmented datagram after its last fragment, until a new first fragment reuses the identification or the table of 4,096 datagrams is full, so late and duplicated fragments join their flow. The tests cover each order of arrival, and the tshark test has a case with the last fragment captured twice. After the fix we reran the comparison on the whole Friday capture. All 397,139 conversations match, both tools count 9,944,187 packets and 8,342,385,260 IP bytes, and ntad's summary no longer has any skipped fragments, only the 53,687 non-IP frames.
 
 ## What this doesn't check
 

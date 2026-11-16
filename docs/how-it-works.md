@@ -17,7 +17,7 @@ These are the rules for when a flow ends:
 
 Packets that can't be put in a flow are counted by reason in the summary. The capture has to be in time order to within one second. If it isn't, the tool refuses it, and you can sort it into a copy with `reordercap`. The output is written to a temporary file and then renamed, and the command won't write over the capture.
 
-We checked the packet counting against tshark. On the whole Friday capture of CIC-IDS2017, 397,137 of 397,139 conversations have the same packet and byte counts in both tools, and we can explain the two that differ. See [flow-validation.md](flow-validation.md).
+We checked the packet counting against tshark. On the whole Friday capture of CIC-IDS2017, all 397,139 conversations have the same packet and byte counts in both tools. Two used to differ because of a bug with fragments that arrived after their datagram's last fragment, which we fixed. See [flow-validation.md](flow-validation.md).
 
 ## Flow features
 
