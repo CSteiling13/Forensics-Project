@@ -442,8 +442,10 @@ def test_investigate_writes_a_case_folder(
     assert summary["report"] == str(case / "report.md")
     assert sorted(p.name for p in case.iterdir()) == [
         "alerts.jsonl",
+        "custody.jsonl",
         "flows.csv",
         "incidents.json",
+        "manifest.json",
         "report.html",
         "report.md",
     ]
@@ -461,9 +463,23 @@ def test_investigate_writes_a_case_folder(
     assert f'id="incident-{incidents[0]["incident_id"]}"' in page
     assert len((case / "flows.csv").read_text(encoding="utf-8").splitlines()) == 151
 
+    manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["files"] == {
+        p.name: sha256_file(p) for p in case.iterdir() if p.name != "manifest.json"
+    }
+    assert manifest["run_id"] == summary["run_id"]
+    assert manifest["evidence"]["sha256"] == sha256_file(capture)
+    custody = (case / "custody.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["action"] for line in custody] == ["hashed", "read", "verified"]
+
+    # Only the manifest and custody log carry times, so only they differ between runs.
     first = {p.name: p.read_bytes() for p in case.iterdir()}
     assert main(args) == 0
-    assert {p.name: p.read_bytes() for p in case.iterdir()} == first
+    again = {p.name: p.read_bytes() for p in case.iterdir()}
+    timed = {"manifest.json", "custody.jsonl"}
+    assert {k: v for k, v in again.items() if k not in timed} == {
+        k: v for k, v in first.items() if k not in timed
+    }
 
 
 def test_investigate_failures_write_nothing(
