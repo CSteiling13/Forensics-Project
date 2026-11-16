@@ -524,9 +524,25 @@ def test_investigate_never_writes_over_its_inputs_or_half_a_case(
     assert main(args) == 0
     whole = {p.name: p.read_bytes() for p in case.iterdir()}
     # A leftover from a killed run blocks the last file: none of the case files may change.
-    (case / "report.html.partial").write_text("stale", encoding="utf-8")
+    (case / "manifest.json.partial").write_text("stale", encoding="utf-8")
     capsys.readouterr()
     assert main(args) == 1
     assert "File exists" in capsys.readouterr().err
-    (case / "report.html.partial").unlink()
+    (case / "manifest.json.partial").unlink()
     assert {p.name: p.read_bytes() for p in case.iterdir()} == whole
+
+
+def test_a_failed_rename_leaves_no_manifest_vouching_for_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    baseline = tmp_path / "normal.csv"
+    assert main(["flows", str(capture), "-o", str(baseline)]) == 0
+    case = tmp_path / "case"
+    (case / "flows.csv").mkdir(parents=True)  # a directory cannot be replaced by a file
+    capsys.readouterr()
+
+    assert main(["investigate", str(capture), "--baseline", str(baseline), "-o", str(case)]) == 1
+
+    assert not (case / "manifest.json").exists()
+    assert not list(case.glob("*.partial"))

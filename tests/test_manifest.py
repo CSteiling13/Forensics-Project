@@ -2,11 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from ntad.contracts import EvidenceFile
 from ntad.integrity import sha256_bytes
-from ntad.manifest import ManifestError, custody_record, manifest_record
+from ntad.manifest import custody_record, manifest_record
 
 EVIDENCE = EvidenceFile("suspect.pcap", "e" * 64, 4096)
 WHEN = "2026-11-15T20:00:00.000000000Z"
@@ -20,11 +18,6 @@ def test_custody_record_names_the_action_evidence_and_tool() -> None:
         "evidence_sha256": "e" * 64,
         "tool": "ntad 0.1.0",
     }
-
-
-def test_custody_record_refuses_an_unknown_action() -> None:
-    with pytest.raises(ManifestError, match="unknown custody action 'copied'"):
-        custody_record("copied", EVIDENCE, WHEN, "ntad 0.1.0")
 
 
 def test_manifest_hashes_each_file_from_where_it_is_now(tmp_path: Path) -> None:

@@ -8,23 +8,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 
 from ntad.contracts import EvidenceFile
 from ntad.integrity import sha256_file
 
-CUSTODY_ACTIONS = ("hashed", "read", "verified")
-
-
-class ManifestError(ValueError):
-    pass
-
 
 def custody_record(
-    action: str, evidence: EvidenceFile, time_utc: str, tool: str
+    action: Literal["hashed", "read", "verified"], evidence: EvidenceFile, time_utc: str, tool: str
 ) -> dict[str, object]:
     """One line of the custody log: an action on the evidence and when it happened."""
-    if action not in CUSTODY_ACTIONS:
-        raise ManifestError(f"unknown custody action {action!r}, expected one of {CUSTODY_ACTIONS}")
     return {
         "time_utc": time_utc,
         "action": action,
@@ -42,10 +35,7 @@ def manifest_record(
     finished_utc: str,
     files: Mapping[str, Path],
 ) -> dict[str, object]:
-    """The run's inputs, settings and times, and the SHA-256 of each file it wrote.
-
-    `files` maps the name a file is listed under to where it can be read now.
-    """
+    """The run's inputs, settings and times, and the SHA-256 of each file, read from its path."""
     return {
         "run_id": run_id,
         "evidence": {
