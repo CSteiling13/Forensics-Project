@@ -560,9 +560,9 @@ def render_html(case: Case) -> str:
             anchor = html.escape(f"incident-{incident_id}")
             out.append(f'<h3 id="{anchor}">{_inline(line[4:])}</h3>')
         elif line.startswith("## "):
+            out.append(f"<h2>{_inline(line[3:])}</h2>")
             if line == "## 4. Incidents" and detailed:
                 out += _timeline(case)
-            out.append(f"<h2>{_inline(line[3:])}</h2>")
         elif line.startswith("# "):
             out.append(f"<h1>{_inline(line[2:])}</h1>")
         elif kind == "ul":
