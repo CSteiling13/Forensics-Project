@@ -150,6 +150,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _partial(output: Path) -> Path:
+    if output.is_dir():  # also "." and "..", which have no name to write beside
+        raise IsADirectoryError(f"{output}: -o needs a file name, not a folder")
     return output.with_name(output.name + ".partial")
 
 
@@ -210,6 +212,8 @@ def _read_flows(path: Path) -> list[Flow]:
             return list(read_flows_csv(source))
     except FlowError as exc:
         raise FlowError(f"{path}: {exc}") from exc
+    except UnicodeError as exc:  # a capture or other binary file given as the flows
+        raise FlowError(f"{path}: not a flow CSV: it is not text") from exc
 
 
 def _evaluate(args: argparse.Namespace) -> dict[str, object]:

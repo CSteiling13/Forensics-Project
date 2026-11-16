@@ -87,6 +87,37 @@ def test_flows_reports_a_bad_capture_and_fails(
     assert "error: evidence file not found" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("folder", [".", ".."])
+def test_output_without_a_file_name_is_a_one_line_error(
+    folder: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    monkeypatch.chdir(work)
+
+    assert main(["flows", str(capture), "-o", folder]) == 1
+
+    assert capsys.readouterr().err == f"error: {folder}: -o needs a file name, not a folder\n"
+    assert not list(work.iterdir())
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["c.pcap", "work"]
+
+
+def test_capture_given_as_the_baseline_is_named_in_the_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capture = write_pcap(tmp_path / "c.pcap", [(0, udp(CLIENT, 1, SERVER, 2))])
+    case = tmp_path / "case"
+
+    assert main(["investigate", str(capture), "--baseline", str(capture), "-o", str(case)]) == 1
+
+    assert capsys.readouterr().err == f"error: {capture}: not a flow CSV: it is not text\n"
+    assert not case.exists()
+
+
 def test_flows_refuses_to_write_over_the_capture(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
