@@ -1,7 +1,7 @@
-"""Fit a detector on one set of flows and measure its scores on labelled flows.
+"""Fit a detector on one set of flows and measure its scores on labeled flows.
 
 The detector sees the training flows only. An alert threshold is a quantile of the
-training scores, so the test flows have no say in it. Flows labelled as attempted attacks
+training scores, so the test flows have no say in it. Flows labeled as attempted attacks
 are neither benign nor attack: they are counted apart and left out of every other number.
 
 The threshold is set on the flows the detector was fitted on, which flatters it when

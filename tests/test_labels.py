@@ -181,11 +181,11 @@ def test_bad_rules_are_rejected(text: str, message: str) -> None:
 
 
 def test_unknown_dataset_is_rejected() -> None:
-    with pytest.raises(LabelError, match="no labelling rules for 'kdd99'"):
+    with pytest.raises(LabelError, match="no labeling rules for 'kdd99'"):
         dataset_label_rules("kdd99")
 
 
-# Windows below are from the published labelling logic for CIC-IDS2017.
+# Windows below are from the published labeling logic for CIC-IDS2017.
 FTP = 1499170672838272000
 HULK_EARLY = 1499262203194704000
 HULK = 1499262300000000000
@@ -413,7 +413,7 @@ def test_labels_read_back_from_csv() -> None:
         ("flow_id,label,attempted\n,Scan,\n", "line 2: expected"),
         ("flow_id,label,attempted\nabc,,\n", "line 2: expected"),
         ("flow_id,label,attempted\nabc,Scan,yes\n", "line 2: attempted is not a number: 'yes'"),
-        ("flow_id,label,attempted\nabc,Scan,\nabc,BENIGN,\n", "line 3: flow abc is labelled twice"),
+        ("flow_id,label,attempted\nabc,Scan,\nabc,BENIGN,\n", "line 3: flow abc is labeled twice"),
     ],
 )
 def test_damaged_label_csv_is_rejected(text: str, message: str) -> None:

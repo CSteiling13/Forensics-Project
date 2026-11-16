@@ -46,7 +46,7 @@ After the fix we reran the comparison on the whole Friday capture. All 397,139 c
 - Where flows start and end, and why. We only compare the totals for each conversation, and a total can hide two errors that cancel out.
 - Anything other than packets and bytes: direction, TCP flags, payload lengths, timestamps and the gaps between packets.
 - The fragment rule itself. Both sides join a later fragment to its first one by addresses, protocol and identification. If that rule were wrong, both would be wrong together. With 98 fragmented datagrams in ten million packets, there isn't much evidence about fragments either way. IPv6 fragments were only tested on a capture we built for it.
-- The choice of key. Both sides use the outer header for tunnelled packets and port 0 for protocols without ports, so all ICMP between two hosts is one conversation.
+- The choice of key. Both sides use the outer header for tunneled packets and port 0 for protocols without ports, so all ICMP between two hosts is one conversation.
 - Truncated and malformed packets. tshark counts a packet whose transport header is cut short, and ntad sets it aside as malformed. The real captures had none, so this never came up.
 - IPv6 with a transport other than TCP, UDP, SCTP or ICMPv6. The script leaves those packets out and says how many. There were none here.
 - Other framing. The real captures are plain Ethernet. We checked VLAN tags on a capture we built. MPLS, PPPoE, Linux cooked, loopback and raw IP weren't checked at all.

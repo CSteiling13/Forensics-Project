@@ -30,7 +30,7 @@ Each column is defined in `src/ntad/features.py`. No column is an address or a p
 
 Limits of the features:
 
-- The context columns describe how a host behaves. In a dataset where every attack comes from one machine, that behaviour can single the machine out as well as its address would. The results in the README are for `flow_context` only, so keep that in mind when reading them.
+- The context columns describe how a host behaves. In a dataset where every attack comes from one machine, that behavior can single the machine out as well as its address would. The results in the README are for `flow_context` only, so keep that in mind when reading them.
 - If the initiator of a TCP flow sent no SYN, the flow is usually the continuation of a connection that a timeout cut. Its direction is a guess, so its per-direction columns might be swapped.
 - Packet lengths are whatever the capture recorded. If the capturing machine used segmentation offload, a recorded packet can be much bigger than anything actually sent on the wire. That shifts packet counts, lengths and gaps.
 
@@ -72,7 +72,7 @@ On the Friday capture of CIC-IDS2017 (8.8 GB, 10 million packets) `investigate` 
 
 ## Repeatability
 
-On one machine, the same inputs and settings give byte-identical files and the same run and incident IDs. The exceptions are `custody.jsonl` and `manifest.json`, which record the time of the run. Between machines, feature values and scores can differ in their last digits, because logarithms come from the system's maths library, and then the IDs are different too. On the demo captures, Windows and Linux gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order. So only compare reports that were made on the same machine.
+On one machine, the same inputs and settings give byte-identical files and the same run and incident IDs. The exceptions are `custody.jsonl` and `manifest.json`, which record the time of the run. Between machines, feature values and scores can differ in their last digits, because logarithms come from the system's math library, and then the IDs are different too. On the demo captures, Windows and Linux gave the same 3,749 flows, 1,299 alerts and 20 incidents in the same order. So only compare reports that were made on the same machine.
 
 ## Evaluation
 
@@ -81,7 +81,7 @@ On one machine, the same inputs and settings give byte-identical files and the s
 - The detector is fitted only on the training flows. They play the part of the baseline and are taken to be benign. With CIC-IDS2017 that's Monday.
 - An alert is a score above a threshold, and the threshold is a quantile of the training scores. With `--share 0.01` it's the score that 1% of training flows are above. The test flows have no say in it. The report shows what share of benign test flows alert, which can be different from the target. The threshold is set on the same flows the detector was fitted on. That's reliable for a full capture and optimistic for a few hundred flows.
 - For each attack label, the report gives the share of its flows that alert and the ROC-AUC of that label against benign flows. Overall it gives average precision and ROC-AUC.
-- Flows labelled as attempted attacks are counted separately and left out of every other number.
+- Flows labeled as attempted attacks are counted separately and left out of every other number.
 - Each seed is a separate fit. The report gives the mean and the sample standard deviation over the seeds (none for a single seed), and it names the evidence hashes of the flows it used. The spread only reflects the detector's randomness, so one seed is enough for `ecdf_tail`, which has none.
 
 Average precision and precision depend on how common attacks are in the test capture, so they can't be compared between days. The number to read first is the recall for each label at the threshold, because a high ROC-AUC can go together with no alerts at all.
@@ -90,12 +90,12 @@ Average precision and precision depend on how common attacks are in the test cap
 
 We developed and evaluated the tool on the CIC-IDS2017 packet captures (Sharafaldin, Habibi Lashkari and Ghorbani, ICISSP 2018). It's five days of traffic from a small office network. Monday is benign and Tuesday to Friday have scripted attacks.
 
-The labels that come with the dataset have documented errors, so `ntad label` doesn't use them. Instead it applies the corrected labelling logic of Liu, Engelen, Lynar, Essam and Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018" (IEEE CNS 2022) to our own flows. Each rule is a time window for the flow's first packet, plus endpoints, ports and bounds on a few counters. The rules are in `src/ntad/evaluation/cicids2017.toml` in the same order as the published notebook, and the last rule that matches a flow decides its label. A flow that no rule matches is `BENIGN`.
+The labels that come with the dataset have documented errors, so `ntad label` doesn't use them. Instead it applies the corrected labeling logic of Liu, Engelen, Lynar, Essam and Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018" (IEEE CNS 2022) to our own flows. Each rule is a time window for the flow's first packet, plus endpoints, ports and bounds on a few counters. The rules are in `src/ntad/evaluation/cicids2017.toml` in the same order as the published notebook, and the last rule that matches a flow decides its label. A flow that no rule matches is `BENIGN`.
 
-`labels.csv` has one row per flow with `flow_id`, `label` and `attempted`. `attempted` is filled in for flows that belong to an attack but didn't carry it out, like a handshake with no request. It holds the category number that the authors of the labelling logic use. Whether those count as attacks is a decision for the evaluation, so we keep them separate.
+`labels.csv` has one row per flow with `flow_id`, `label` and `attempted`. `attempted` is filled in for flows that belong to an attack but didn't carry it out, like a handshake with no request. It holds the category number that the authors of the labeling logic use. Whether those count as attacks is a decision for the evaluation, so we keep them separate.
 
 Limits of the labels:
 
 - The rules were written for flows cut by a different tool with different timeouts. Conditions on addresses, ports and start time carry over directly. Conditions on packet counts, payload totals and duration are applied to our flows as they are, and they can come out differently where the two tools split a connection differently.
 - We don't apply one published exception: benign flows during the third port scan on Thursday that are identified by a largest payload of 408 bytes. Our flow records don't carry that value.
-- A rule names the initiator and the responder, so traffic that the victim appears to start isn't covered. That happens when a flow's first packets weren't captured. It also happens when a reply is recorded just before its request: a reset answering a scan probe can then become a one-packet flow of its own, from the victim, labelled `BENIGN`.
+- A rule names the initiator and the responder, so traffic that the victim appears to start isn't covered. That happens when a flow's first packets weren't captured. It also happens when a reply is recorded just before its request: a reset answering a scan probe can then become a one-packet flow of its own, from the victim, labeled `BENIGN`.

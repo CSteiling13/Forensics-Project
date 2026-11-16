@@ -15,7 +15,7 @@ The problem we wanted to solve: a capture can hold millions of packets. An inves
 - Groups alerts from the same host into incidents, so a burst of 139,000 port-scan flows shows up as one incident.
 - Writes a case report in Markdown and as a web page with a timeline of the incidents.
 - Writes a custody log and a manifest with each case, so a reader can check what was done to the capture and that the output files are the ones the run wrote.
-- Can measure itself against a labelled dataset to see what it catches and what it misses.
+- Can measure itself against a labeled dataset to see what it catches and what it misses.
 - Gives exactly the same output if you run it twice on the same machine, apart from the custody log and the manifest, which record the time of the run.
 
 ## Setup
@@ -118,17 +118,17 @@ The code is in `src/ntad/`, one file per step:
 5. `alerts.py` makes an alert out of any flow that scores higher than 99% of the baseline flows. It also picks the three features that were most unusual and builds the Wireshark filter.
 6. `narrative.py` puts alerts from the same host into one incident if their flows start within five minutes of each other, and writes the report as Markdown and as a web page.
 
-`pipeline.py` ties the steps together and `cli.py` is the command line. `manifest.py` builds the custody log and the manifest. `evaluation/` has the labelling rules and the scoring used for the results below. `contracts.py` has the record types the steps pass to each other, and `registry.py` is the interface the detectors share. It's all Python, with NumPy and scikit-learn.
+`pipeline.py` ties the steps together and `cli.py` is the command line. `manifest.py` builds the custody log and the manifest. `evaluation/` has the labeling rules and the scoring used for the results below. `contracts.py` has the record types the steps pass to each other, and `registry.py` is the interface the detectors share. It's all Python, with NumPy and scikit-learn.
 
 There's more detail on every step in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Results
 
-We tested it on CIC-IDS2017 [1], a public dataset with five days of traffic from a small office network. Monday is normal traffic only, and Tuesday through Friday have attacks in them. We used Monday as the baseline and ran the tool on the other four days with the same settings `investigate` uses. To know which flows were attacks we used the corrected labelling rules from [2].
+We tested it on CIC-IDS2017 [1], a public dataset with five days of traffic from a small office network. Monday is normal traffic only, and Tuesday through Friday have attacks in them. We used Monday as the baseline and ran the tool on the other four days with the same settings `investigate` uses. To know which flows were attacks we used the corrected labeling rules from [2].
 
 This is the share of each attack's flows that got flagged:
 
-| Day | Attack, as labelled by the rules from [2] | Flows | Flagged |
+| Day | Attack, as labeled by the rules from [2] | Flows | Flagged |
 |---|---|---|---|
 | Tue | `FTP-Patator` | 3,991 | 0.0% |
 | Tue | `SSH-Patator` | 2,961 | 0.0% |
@@ -150,7 +150,7 @@ Patator is a password guessing tool, used here against FTP and SSH. Hulk and Gol
 
 So it's good at loud attacks like floods and port scans, where one host opens thousands of flows in a short time. It's bad at quiet ones: password guessing over FTP, SSH and a web login, SQL injection, and botnet check-ins. In those, every flow looks like a normal session. It catches part of GoldenEye (33%) and little of the two slow attacks (15% and 4%).
 
-Between 1.1% and 1.7% of the normal flows on those days were flagged too. Flows that the labelling rules mark as "attempted", meaning they were part of an attack but didn't carry it out, aren't counted in the table.
+Between 1.1% and 1.7% of the normal flows on those days were flagged too. Flows that the labeling rules mark as "attempted", meaning they were part of an attack but didn't carry it out, aren't counted in the table.
 
 We also tried Isolation Forest [3] with scikit-learn's default settings, averaged over five seeds. It did worse than `ecdf_tail` on Hulk, GoldenEye, the DDoS and both port scans (0.4% to 27%), better on Slowloris (66% against 4%), and about the same on Slowhttptest (19% against 15%). We didn't tune it, and its results changed a lot from seed to seed.
 
@@ -189,6 +189,6 @@ How we split up the work is in [CONTRIBUTING.md](CONTRIBUTING.md), and what's st
 ## References
 
 1. I. Sharafaldin, A. Habibi Lashkari and A. A. Ghorbani, "Toward Generating a New Intrusion Detection Dataset and Intrusion Traffic Characterization", ICISSP 2018, pp. 108-116. This is the CIC-IDS2017 dataset.
-2. L. Liu, G. Engelen, T. Lynar, D. Essam and W. Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018", IEEE CNS 2022, pp. 254-262. Our labelling rules in `src/ntad/evaluation/cicids2017.toml` follow their corrected logic.
+2. L. Liu, G. Engelen, T. Lynar, D. Essam and W. Joosen, "Error Prevalence in NIDS datasets: A Case Study on CIC-IDS-2017 and CSE-CIC-IDS-2018", IEEE CNS 2022, pp. 254-262. Our labeling rules in `src/ntad/evaluation/cicids2017.toml` follow their corrected logic.
 3. F. T. Liu, K. M. Ting and Z.-H. Zhou, "Isolation Forest", IEEE ICDM 2008, pp. 413-422.
 4. Z. Li, Y. Zhao, X. Hu, N. Botta, C. Ionescu and G. H. Chen, "ECOD: Unsupervised Outlier Detection Using Empirical Cumulative Distribution Functions", IEEE Transactions on Knowledge and Data Engineering, 2022 (arXiv:2201.00382). `ecdf_tail` is a simpler version of the same idea.
