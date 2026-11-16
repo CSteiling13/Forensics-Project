@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import html
 import json
+import re
+from dataclasses import replace
 from html.parser import HTMLParser
 
 from ntad.alerts import RaisedAlert, Reason, display_filter
@@ -450,3 +452,34 @@ def test_text_from_the_capture_cannot_add_html() -> None:
         "a",
         "line",
     }
+
+
+def visible_text(page: str) -> str:
+    body = page.split("<body>", 1)[1]
+    return html.unescape(re.sub(r"<[^>]+>", "", body))
+
+
+def test_html_report_has_every_line_of_the_markdown() -> None:
+    alerts = [alert(n + 1, n * 0.01, dport=n) for n in range(150)]
+    alerts += [alert(300 + n, 1000 * n, src=f"10.0.0.{n + 1}") for n in range(12)]
+    case = case_of(group_incidents(alerts, "run1"), 162)
+    text = visible_text(render_html(case))
+    for line in render_report(case).splitlines():
+        if line.startswith("|") or line.startswith("```"):
+            continue
+        plain = re.sub(r"^(#+|-) ", "", line).replace("`", "").replace("**", "")
+        assert plain in text, plain
+
+
+def test_timeline_labels_fit_long_ipv6_hosts() -> None:
+    host = "fd12:3456:789a:1:abcd:ef01:2345:6789"
+    page = render_html(case_of(group_incidents([alert(1, 0, src=host)], "run1"), 1))
+    first_bar = float(re.findall(r'<rect x="([0-9.]+)"', page)[0])
+    assert first_bar >= len(host) * 7
+
+
+def test_timeline_ticks_keep_the_date_past_a_day() -> None:
+    incidents = group_incidents([alert(1, 0)], "run1")
+    long_case = replace(case_of(incidents, 1), ts_last_ns=T0 + 2 * 86_400 * SECOND)
+    assert 'text-anchor="end">2017-07-09 17:51:45</text>' in render_html(long_case)
+    assert 'text-anchor="end">18:53:25</text>' in render_html(case_of(incidents, 1))
